@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14161c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Seasons">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+<title>Seasons · Пульт</title>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand"><span id="logo">❄</span> Seasons <small>пульт</small></div>
+    <div id="conn" class="dot off" title="нет соединения"></div>
+  </header>
+  <div id="banner" class="banner hidden"></div>
+  <main id="view"></main>
+  <nav id="tabs">
+    <button data-tab="player"><i>▶</i>Плеер</button>
+    <button data-tab="queue"><i>☰</i>Очередь</button>
+    <button data-tab="widgets"><i>▦</i>Виджеты</button>
+    <button data-tab="look"><i>✿</i>Вид</button>
+    <button data-tab="devices"><i>☎</i>Устройства</button>
+  </nav>
+</div>
+<div id="screen" class="screen hidden"></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

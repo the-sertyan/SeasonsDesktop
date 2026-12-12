@@ -1,0 +1,11 @@
+.venv/
+build/
+dist/
+installer_out/
+__pycache__/
+*.pyc
+*.spec
+icon.ico
+.env
+version.tmp
+selftest_remote.txt
