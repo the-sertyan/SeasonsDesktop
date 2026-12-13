@@ -409,6 +409,7 @@ class MusicPage(QWidget):
         m.addAction("▶  Играть всё", self.play_all)
         m.addAction("Вперемешку", self.shuffle_all)
         m.addMenu(self.wave_menu())
+        m.addAction("🔍  Найти дубликаты…", self.find_dupes)
         m.addAction("📁  Выбрать папку…", self.choose)
         m.addMenu(self.hero.sleep.menu()).setText("😴  Таймер сна")
         more.setMenu(m)
@@ -512,8 +513,35 @@ class MusicPage(QWidget):
         from my_wave import MODES
         m = QMenu("🌊  Моя волна", self)
         for k, name in MODES.items():
-            m.addAction(name, lambda k=k: self.pl.start_wave(k))
+            if k == "auto":
+                m.addSeparator()
+            m.addAction(("🕐  " if k == "auto" else "") + name, lambda k=k: self.pl.start_wave(k))
+        m.addSeparator()
+        m.addAction("🚫  Исключённые исполнители…", self.manage_excluded)
         return m
+
+    def manage_excluded(self):
+        from PySide6.QtWidgets import QDialog, QListWidget
+        d = QDialog(self)
+        d.setWindowTitle("Исключённые из «Моей волны»")
+        d.setMinimumWidth(360)
+        v = QVBoxLayout(d)
+        v.addWidget(QLabel("Эти исполнители не попадают в «Мою волну». Выберите и нажмите «Вернуть»."))
+        lst = QListWidget()
+        lst.addItems(self.cfg["excluded"])
+        v.addWidget(lst)
+        back = tool("Вернуть выбранного", "chip")
+        back.clicked.connect(lambda: [(self.pl.exclude_artist(i.text(), False), lst.takeItem(lst.row(i))) for i in lst.selectedItems()])
+        v.addWidget(back)
+        d.exec()
+
+    def edit_tags(self, gi):
+        from tagedit import TagDialog
+        TagDialog(self.win, gi).exec()
+
+    def find_dupes(self):
+        from tagedit import DupDialog
+        DupDialog(self.win).exec()
 
     def play_from_list(self, i):
         self.pl.start(i)
@@ -630,6 +658,11 @@ class MusicPage(QWidget):
         acts[sub.addAction("＋ Новый плейлист…")] = lambda: self.add_to(self.new_playlist(), [gi])
         if self.cur is not None:
             acts[m.addAction("Убрать из плейлиста")] = lambda: self.remove_from(gi)
+        m.addSeparator()
+        acts[m.addAction("✏   Изменить теги…")] = lambda: self.edit_tags(gi)
+        art = pl.tracks[gi]["artist"]
+        if art:
+            acts[m.addAction(f"🚫   «{art[:28]}» — не в «Мою волну»")] = lambda: pl.exclude_artist(art)
         a = m.exec(self.list.viewport().mapToGlobal(pos))
         if a in acts:
             acts[a]()
@@ -1011,6 +1044,10 @@ class SettingsPage(Page):
         win = self.win
         l = self.card("Воспроизведение")
         self.switch(l, "Плавное нарастание громкости", "При смене трека", "fade")
+        self.switch(l, "Выравнивание громкости", "Громкие записи приглушаются, чтобы треки звучали одинаково (анализ в фоне)", "normalize",
+                    lambda _: win.player._ramp_gain())
+        self.stepper(l, "Кроссфейд", "Плавный переход между треками, секунды; 0 — выключен", "crossfade", 0, 12, 1,
+                     lambda v: f"{v} с" if v else "выкл")
         self.switch(l, "Уведомление о новом треке", "Всплывает с обложкой, когда окно свёрнуто", "notify_track")
         self.switch(l, "Тексты песен из интернета", "Ищутся по названию и исполнителю через LRCLIB (lrclib.net)", "lyrics_online",
                     lambda _: (win.lyrics.mem.clear(), win.full.lyr.load()))
@@ -1142,6 +1179,9 @@ class SettingsPage(Page):
         chk.clicked.connect(lambda: win.updater.check(True))
         self.row(l, f"Версия {VERSION}", "Новые версии берутся из GitHub Releases, установка одним нажатием", chk)
         self.switch(l, "Проверять обновления автоматически", "Раз в сутки после запуска", "auto_update")
+        wn = tool("Показать", "chip")
+        wn.clicked.connect(lambda: win.updater.whats_new(True))
+        self.row(l, "Что нового", "Описание текущей версии", wn)
         l = self.card("Учёт времени за компьютером")
         self.switch(l, "Вести учёт времени", "Сколько вы работали, играли и слушали музыку. По умолчанию выключено",
                     "track_time")

@@ -1,5 +1,5 @@
 """Аудиоплеер: плейлист, теги, обложки, избранное, статистика, таймер сна."""
-import os, random, time, zlib
+import math, os, random, time, zlib
 from datetime import date
 from PySide6.QtCore import QObject, QThread, QTimer, QUrl, Signal, Qt, QRectF, QVariantAnimation
 from PySide6.QtGui import (QImage, QPixmap, QPainter, QPainterPath, QColor, QLinearGradient,
@@ -35,6 +35,12 @@ def avg_color(img):
     c = img.scaled(1, 1, Qt.AspectRatioMode.IgnoreAspectRatio,
                    Qt.TransformationMode.SmoothTransformation).pixelColor(0, 0)
     return QColor.fromHsl(max(c.hslHue(), 0), min(int(c.hslSaturation() * .9), 210), 95)
+
+
+def daypart(h=None):
+    """0 утро (5–11), 1 день (11–17), 2 вечер (17–23), 3 ночь."""
+    h = time.localtime().tm_hour if h is None else h
+    return 0 if 5 <= h < 11 else 1 if 11 <= h < 17 else 2 if 17 <= h < 23 else 3
 
 
 class Scanner(QThread):
@@ -82,6 +88,8 @@ class Player(QObject):
         self.queue, self.index, self.extra, self.lib_count = [], {}, [], 0
         self.view, self.shuf, self.sp, self.anchor, self.source = [], [], -1, -1, None
         self.wave, self._heard, self._auto = None, 0, False
+        self.an, self.feat, self.gain_now, self._xf_busy, self._xf_ms, self._tail = None, {}, 1.0, False, 0, None
+        self.weather = lambda: None                      # окно подставит функцию, отдающую погоду
         cfg["favs"] = [os.path.normpath(x) for x in cfg["favs"]]
         cfg["last_track"] = os.path.normpath(cfg["last_track"]) if cfg["last_track"] else ""
         self.out = QAudioOutput()
@@ -90,6 +98,7 @@ class Player(QObject):
         self.apply_volume()
         self.set_device(cfg["audio_device"])
         self.mp.mediaStatusChanged.connect(self._status)
+        self.mp.positionChanged.connect(self._xf_watch)
         self.mp.errorOccurred.connect(self._error)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self._tick)
@@ -101,7 +110,7 @@ class Player(QObject):
 
     # ---------- звук ----------
     def apply_volume(self):
-        self.out.setVolume((self.cfg["volume"] / 100) ** 2 * self.duck)
+        self.out.setVolume((self.cfg["volume"] / 100) ** 2 * self.duck * self.gain_now)
 
     def set_duck(self, f):
         self.duck = f
@@ -116,18 +125,50 @@ class Player(QObject):
                 self.out.setDevice(d)
                 return
 
+    def attach_analysis(self, db):
+        """Громкость и «энергичность» треков (фоновый анализ) — для выравнивания и режимов «Моей волны»."""
+        from analysis import Analyzer
+        self.an = Analyzer(db)
+        self.feat = self.an.feat
+        self.an.done.connect(self._on_feat)
+        self.an.request(t["path"] for t in self.tracks)
+        self.loaded.connect(lambda: self.an.request((t["path"] for t in self.tracks)))
+
+    def _gain_for(self, path):
+        rms = (self.feat.get(path) or (None, None))[0]
+        if not self.cfg["normalize"] or rms is None:
+            return 1.0
+        return 10 ** (max(-12.0, min(0.0, -16.0 - rms)) / 20)     # громкие записи приглушаем до уровня ≈ −16 дБ
+
+    def _on_feat(self, path):
+        if self.cur and self.cur["path"] == path:
+            self._ramp_gain()
+
+    def _ramp_gain(self):
+        g = self._gain_for(self.cur["path"]) if self.cur else 1.0
+        if abs(g - self.gain_now) < 0.01:
+            return
+        a = QVariantAnimation(self)
+        a.setDuration(1000)
+        a.setStartValue(self.gain_now)
+        a.setEndValue(g)
+        a.valueChanged.connect(lambda v: (setattr(self, "gain_now", float(v)), self.apply_volume()))
+        a.start()
+        self._gain_anim = a
+
     def _fade_in(self):
         if self.fade:
             self.fade.stop()
-        if not self.cfg["fade"]:
+        xf, self._xf_ms = self._xf_ms, 0
+        if not self.cfg["fade"] and not xf:
             self.apply_volume()
             return
         a = QVariantAnimation(self)
-        a.setDuration(1200)
+        a.setDuration(xf or 1200)
         a.setStartValue(0.0)
         a.setEndValue(1.0)
         a.valueChanged.connect(
-            lambda v: self.out.setVolume((self.cfg["volume"] / 100) ** 2 * self.duck * float(v)))
+            lambda v: self.out.setVolume((self.cfg["volume"] / 100) ** 2 * self.duck * self.gain_now * float(v)))
         a.start()
         self.fade = a
 
@@ -144,6 +185,7 @@ class Player(QObject):
                        for f in fs if f.lower().endswith(EXT))
         self.tracks = [{"path": p, "title": os.path.splitext(os.path.basename(p))[0],
                         "artist": "", "album": "", "dur": 0} for p in paths]
+        self._kill_tail()
         for d in (self.covers, self._pm, self._tint, self._thumbs, self._ph):
             d.clear()
         self.order = list(range(len(paths)))
@@ -180,7 +222,30 @@ class Player(QObject):
             del self._thumbs[k]
         self.meta.emit(i)
 
+    def refresh_track(self, i):
+        """Перечитать теги и обложку трека после редактирования."""
+        t = self.tracks[i]
+        d = read_tags(t["path"])
+        img = d.pop("img") or folder_cover(t["path"])
+        t["title"] = d["title"] or os.path.splitext(os.path.basename(t["path"]))[0]
+        t["artist"], t["album"], t["dur"] = d["artist"], d["album"], d["dur"] or t["dur"]
+        self.covers.pop(i, None)
+        if img:
+            from PySide6.QtGui import QImage
+            qi = QImage.fromData(img)
+            if not qi.isNull():
+                key = zlib.crc32(img)
+                self._pm[key], self._tint[key] = QPixmap.fromImage(qi), avg_color(qi)
+                self.covers[i] = key
+        for k in [k for k in self._thumbs if k[0] == i]:
+            del self._thumbs[k]
+        self.meta.emit(i)
+        self.changed.emit()
+
     def shutdown(self):
+        self._kill_tail()
+        if self.an:
+            self.an.stop()
         for sc in [self.scan] + self.extra:
             if sc:
                 sc.stop = True
@@ -233,6 +298,9 @@ class Player(QObject):
         c = self.cfg
         if heard >= min(30, (t["dur"] or 60000) / 2000):
             c["plays"][t["path"]] = c["plays"].get(t["path"], 0) + 1
+            b = daypart()
+            tod = c["tod"].setdefault(t["path"], [0, 0, 0, 0])
+            tod[b] += 1
             if self.wave:
                 self.wave.feedback(self.i, False)
         elif heard < 15 and not self._auto:
@@ -242,7 +310,11 @@ class Player(QObject):
 
     def _load(self, i, play):
         self._account(i)
-        self._heard, self._auto = 0, False
+        self._heard, self._auto, self._xf_busy = 0, False, False
+        self.gain_now = self._gain_for(self.tracks[i]["path"])
+        if self.an:
+            nxt = self.upcoming(3)
+            self.an.request([self.tracks[k]["path"] for k in [i] + nxt], urgent=True)
         self.i = i
         self.cfg["last_track"] = self.tracks[i]["path"]
         self.mp.setSource(QUrl.fromLocalFile(self.tracks[i]["path"]))
@@ -326,6 +398,19 @@ class Player(QObject):
         self.modes.emit()
         self.queue_changed.emit()
         self.next()
+
+    def exclude_artist(self, artist, on=True):
+        """Исполнителя не берём в «Мою волну»: сразу убираем из очереди и запоминаем."""
+        ex = self.cfg["excluded"]
+        if on and artist and artist not in ex:
+            ex.append(artist)
+        elif not on and artist in ex:
+            ex.remove(artist)
+        self.cfg.save()
+        if self.wave and on:
+            keep = self.shuf[:self.sp + 1] + [x for x in self.shuf[self.sp + 1:] if self.tracks[x]["artist"] != artist]
+            self.shuf = keep
+            self.queue_changed.emit()
 
     def upcoming(self, n=30):
         if self.wave:
@@ -413,6 +498,65 @@ class Player(QObject):
         self.cfg["repeat"] = (self.cfg["repeat"] + 1) % 3
         self.cfg.save()
         self.modes.emit()
+
+    # ---------- кроссфейд ----------
+    def _xf_watch(self, pos):
+        X = int(self.cfg["crossfade"] * 1000)
+        if not X or self._xf_busy or self.i < 0 or self.mp.playbackState() != PLAYING:
+            return
+        dur = self.mp.duration()
+        if dur < X * 3 or dur - pos > X or self.cfg["repeat"] == 2:
+            return
+        if not (self.queue or self.upcoming(1) or self.cfg["repeat"] == 1):
+            return
+        self._xf_busy = True
+        self._spawn_tail(X)
+
+    def _spawn_tail(self, X):
+        """Уходящий трек доигрывает на втором плеере и затухает, а следующий уже стартует на основном."""
+        self._kill_tail()
+        t, o = QMediaPlayer(self), QAudioOutput(self)
+        o.setDevice(self.out.device())
+        t.setAudioOutput(o)
+        o.setVolume(0.0)
+        v0, started = self.out.volume(), [False]
+
+        def ready(s):
+            if started[0] or s not in (QMediaPlayer.MediaStatus.LoadedMedia, QMediaPlayer.MediaStatus.BufferedMedia):
+                return
+            started[0] = True
+            t.setPosition(self.mp.position() + 120)
+            t.play()
+            QTimer.singleShot(150, go)
+
+        def go():
+            if self._tail is None or self._tail[0] is not t:
+                return
+            o.setVolume(v0)
+            self._xf_ms = X
+            self.next(auto=True)                     # на основном плеере стартует следующий трек
+            a = QVariantAnimation(self)
+            a.setDuration(X)
+            a.setStartValue(0.0)
+            a.setEndValue(1.0)
+            a.valueChanged.connect(lambda x: o.setVolume(v0 * math.cos(float(x) * math.pi / 2)))
+            a.finished.connect(self._kill_tail)
+            a.start()
+            self._tail = (t, o, a)
+
+        self._tail = (t, o, None)
+        t.mediaStatusChanged.connect(ready)
+        t.setSource(self.mp.source())
+
+    def _kill_tail(self):
+        if self._tail:
+            t, o, a = self._tail
+            self._tail = None
+            if a:
+                a.stop()
+            t.stop()
+            t.deleteLater()
+            o.deleteLater()
 
     def _status(self, s):
         M = QMediaPlayer.MediaStatus

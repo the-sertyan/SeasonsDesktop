@@ -9,7 +9,10 @@ UA = {"User-Agent": "SeasonsDesktop-updater", "Accept": "application/vnd.github+
 
 
 def parse_version(v):
-    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:4]) or (0,)
+    """1.2.3 → (1, 2, 3, 0, 1); предрелиз 1.2.3-beta1 считается ниже 1.2.3."""
+    m = re.match(r"v?(\d+(?:\.\d+){0,3})", v or "")
+    nums = [int(x) for x in m.group(1).split(".")] if m else [0]
+    return tuple(nums + [0] * (4 - len(nums))) + ((0,) if "-" in (v or "") else (1,))
 
 
 def fetch_latest(repo, timeout=8):
@@ -29,6 +32,13 @@ def fetch_latest(repo, timeout=8):
                 sha = m.group(0) if m else ""
     return {"version": (rel.get("tag_name") or "").lstrip("vV"), "notes": rel.get("body") or "",
             "url": exe["browser_download_url"], "name": exe["name"], "size": exe.get("size", 0), "sha256": sha.lower()}
+
+
+def fetch_notes(repo, version, timeout=8):
+    """Описание релиза vX.Y.Z из GitHub (тот же текст, что на странице Releases)."""
+    url = f"https://api.github.com/repos/{repo}/releases/tags/v{version}"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+        return (json.load(r).get("body") or "").strip()
 
 
 def download(info, repo, progress=lambda p: None, cancelled=lambda: False):
@@ -60,6 +70,7 @@ class Updater(QObject):
     checked = Signal(object, str, bool)                    # info | None, ошибка, ручная ли проверка
     progress = Signal(int)
     downloaded = Signal(str, str)                          # путь, ошибка
+    notes = Signal(str, bool)                              # текст, показывать ли даже пустой
 
     def __init__(self, win):
         super().__init__(win)
@@ -68,6 +79,49 @@ class Updater(QObject):
         self.checked.connect(self._on_checked)
         self.progress.connect(lambda p: self.dlg and self.dlg.setValue(p))
         self.downloaded.connect(self._on_downloaded)
+        self.notes.connect(self._show_notes)
+        QTimer.singleShot(4000, lambda: self.whats_new(False))
+
+    def whats_new(self, force=False):
+        """После обновления показывает «Что нового»; force — по кнопке в настройках."""
+        last = self.cfg["last_version"]
+        if not force:
+            self.cfg["last_version"] = VERSION
+            self.cfg.save()
+            if not last or last == VERSION or not UPDATE_REPO:          # свежая установка или версия не менялась
+                return
+        elif not UPDATE_REPO:
+            QMessageBox.information(self.win, "Что нового", "Репозиторий обновлений не задан (version.py).")
+            return
+
+        def job():
+            try:
+                self.notes.emit(fetch_notes(UPDATE_REPO, VERSION), force)
+            except Exception as e:
+                self.notes.emit("" if not force else f"\0{e}", force)
+        threading.Thread(target=job, daemon=True).start()
+
+    def _show_notes(self, text, force):
+        if text.startswith("\0"):
+            QMessageBox.warning(self.win, "Что нового", f"Не удалось получить описание:\n{text[1:]}")
+            return
+        if not text and not force:
+            return
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QTextBrowser, QPushButton, QLabel
+        d = QDialog(self.win)
+        d.setWindowTitle(f"Что нового в {VERSION}")
+        d.resize(520, 440)
+        v = QVBoxLayout(d)
+        h = QLabel(f"<h2>Seasons Desktop {VERSION}</h2>")
+        v.addWidget(h)
+        b = QTextBrowser()
+        b.setOpenExternalLinks(True)
+        b.setMarkdown(text or "Для этой версии описания пока нет.")
+        v.addWidget(b, 1)
+        ok = QPushButton("Отлично")
+        ok.clicked.connect(d.accept)
+        v.addWidget(ok)
+        d.exec()
 
     def auto_check(self):
         if self.cfg["auto_update"] and UPDATE_REPO and time.time() - self.cfg["update_checked"] > 86400:

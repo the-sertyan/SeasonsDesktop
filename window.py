@@ -231,6 +231,8 @@ class MainWindow(QMainWindow):
         outer.addWidget(self.bar)
         self.setCentralWidget(root)
         self.lyrics = LyricsService(cfg)
+        self.player.weather = lambda: self.weather.data
+        self.player.attach_analysis(self.db)
         self.full = FullPlayer(self)
         self.bar.expand = self.full.open
         self.popup = TrackPopup(self)

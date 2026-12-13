@@ -1,6 +1,15 @@
 :root{--bg:#14161c;--panel:#1e2129;--panel2:#272b35;--text:#f2f3f5;--muted:#9aa2b1;--acc:#7cc7ff;--on:#0c1320;--ok:#4ade80;--bad:#ef5350}
-body[data-season=winter]{--acc:#7cc7ff}body[data-season=autumn]{--acc:#f0883a}
-body[data-season=spring]{--acc:#4ade80}body[data-season=summer]{--acc:#facc15}
+/* Темы повторяют приложение на ПК: сезонная (цвета по времени года), Discord, Spotify, светлая */
+body:not([data-theme]),body[data-theme=seasonal]{--acc:#7cc7ff}
+body[data-theme=seasonal][data-season=winter]{--bg:#0f1c30;--panel:#17294a;--panel2:#21396a;--acc:#7cc7ff;--on:#101214}
+body[data-theme=seasonal][data-season=autumn]{--bg:#2a1b11;--panel:#3b281a;--panel2:#4d3524;--acc:#f0883a;--on:#101214}
+body[data-theme=seasonal][data-season=spring]{--bg:#0f2619;--panel:#17402b;--panel2:#1f5238;--acc:#4ade80;--on:#101214}
+body[data-theme=seasonal][data-season=summer]{--bg:#2b230d;--panel:#43391a;--panel2:#574a22;--acc:#facc15;--on:#101214}
+body[data-theme=discord]{--bg:#313338;--panel:#2b2d31;--panel2:#383a40;--acc:#5865f2;--on:#fff}
+body[data-theme=spotify]{--bg:#121212;--panel:#1d1d1d;--panel2:#2a2a2a;--acc:#1ed760;--on:#000;--muted:#b3b3b3}
+body[data-theme=light]{--bg:#f2f3f5;--panel:#fff;--panel2:#e3e5e8;--text:#1e1f22;--muted:#5c6068;--acc:#5865f2;--on:#fff;--ok:#16a34a}
+body{transition:background .4s,color .4s}
+
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 button{font:inherit;color:inherit;border:0;background:var(--panel2);border-radius:14px;min-height:44px;min-width:44px;padding:0 16px;cursor:pointer}
@@ -99,3 +108,6 @@ body:not([data-tab=player]) .toast{bottom:calc(150px + env(safe-area-inset-botto
 .grphead{display:flex;align-items:center;gap:10px;margin-bottom:8px}.grphead b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .grpact{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}.libtools{margin-bottom:8px}
 .libtools button.on{background:var(--acc);color:var(--on)}
+
+.wchips{grid-template-columns:repeat(4,1fr)!important}.wchips .chip{padding:0 4px;font-size:13px}.wave small{color:var(--muted);font-weight:400}
+.wx{width:100%;margin-top:8px;background:transparent;border:1px solid var(--panel2);color:var(--muted);min-height:40px;font-size:14px}

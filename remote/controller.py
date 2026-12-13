@@ -41,7 +41,8 @@ class Controller:
         return {"current": self.td(pl.i) if pl.cur else None,
                 "user": [self.td(i) for i in pl.queue if 0 <= i < len(pl.tracks)],
                 "next": nxt, "shuffle": bool(self.cfg["shuffle"]),
-                "wave": pl.wave.mode if pl.wave else None}
+                "wave": pl.wave.mode if pl.wave else None,
+                "wave_label": pl.wave.label() if pl.wave else ""}
 
     def widgets(self):
         return [{"id": k, "name": n, "enabled": bool(self.cfg[key])} for k, (key, n) in WIDGETS.items()]
@@ -109,6 +110,13 @@ class Controller:
         if d.get("mode", "mix") not in MODES:
             raise CtlError("mode: " + "|".join(MODES))
         self.win.player.start_wave(d.get("mode", "mix"))
+
+    def wave_exclude(self):
+        pl = self.win.player
+        if not pl.cur or not pl.cur["artist"]:
+            raise CtlError("у трека нет исполнителя")
+        pl.exclude_artist(pl.cur["artist"])
+        pl.next()
 
     def sysvol(self, d=None):
         """Громкость Windows (нужна pycaw). Без неё — {available: false}."""

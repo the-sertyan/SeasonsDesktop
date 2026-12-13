@@ -248,6 +248,10 @@ def create_app(ctx):
         d = await body(request)
         return await act(lambda: ctx.ctrl.wave(d))
 
+    @app.post("/api/wave/exclude")
+    async def wave_exclude(dev=Depends(auth)):
+        return await act(lambda: ctx.ctrl.wave_exclude())
+
     @app.get("/api/system/volume")
     async def sysvol_get(dev=Depends(auth)):
         return await run(lambda: ctx.ctrl.sysvol())

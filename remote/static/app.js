@@ -107,6 +107,8 @@ function renderAll() {
   if (!S) { $('#view').innerHTML = '<p class="empty">Загрузка…</p>'; return; }
   if (tab === 'queue' && document.activeElement && document.activeElement.id === 'q') return;   // не мешаем вводу в поиск
   document.body.dataset.season = S.effective_season || 'winter';
+  document.body.dataset.theme = S.theme || 'seasonal';
+  { const m = document.querySelector('meta[name=theme-color]'), c = getComputedStyle(document.body).getPropertyValue('--bg').trim(); if (m && c) m.content = c; }
   $('#logo').textContent = EMO[S.effective_season] || '❄';
   document.body.dataset.tab = tab;
   ({ player: viewPlayer, queue: viewQueue, widgets: viewWidgets, look: viewLook, devices: viewDevices })[tab]();
@@ -142,7 +144,8 @@ function viewPlayer() {
       </div>
       <div class="vol"><span>🔈</span><input id="vol" type="range" min="0" max="100"><span id="volv"></span></div>
       <div class="vol" id="sysrow" hidden><span title="Громкость Windows">🖥</span><input id="sysv" type="range" min="0" max="100"><span id="sysvv"></span></div>
-      <div class="wave"><b>🌊 Моя волна</b><div class="wchips">${[['mix', 'Микс'], ['fav', 'Любимое'], ['new', 'Открытия']].map(([k, n]) => `<button class="chip" data-wave="${k}">${n}</button>`).join('')}</div></div></div></div>`;
+      <div class="wave"><b>🌊 Моя волна <small id="wlab"></small></b><div class="wchips">${[['mix', 'Микс'], ['fav', 'Любимое'], ['new', 'Открытия'], ['auto', '🕐 Сейчас'], ['morning', 'Утро'], ['work', 'Работа'], ['evening', 'Вечер'], ['weather', '🌦 Погода']].map(([k, n]) => `<button class="chip" data-wave="${k}">${n}</button>`).join('')}</div><button id="wexc" class="wx" hidden>🚫 Исполнитель не в волну</button></div></div></div>`;
+    $('#wexc').onclick = () => cmd(null, '/api/wave/exclude', {});
     document.querySelectorAll('[data-wave]').forEach(b => b.onclick = () => cmd(null, '/api/wave', { mode: b.dataset.wave }));
     api('/api/system/volume').then(r => { if (!r.available) return; $('#sysrow').hidden = false; const sv = $('#sysv'); sv.value = r.volume; sv.style.setProperty('--p', r.volume + '%'); $('#sysvv').textContent = r.volume;
       sv.oninput = () => { sv.style.setProperty('--p', sv.value + '%'); $('#sysvv').textContent = sv.value; clearTimeout(sysTimer); sysTimer = setTimeout(() => api('/api/system/volume', 'POST', { volume: +sv.value }).catch(() => {}), 120); }; }).catch(() => {});
@@ -172,6 +175,7 @@ function viewPlayer() {
   const vl = $('#vol'); if (document.activeElement !== vl) { vl.value = S.volume; vl.style.setProperty('--p', S.volume + '%'); }
   $('#volv').textContent = S.volume;
   document.querySelectorAll('[data-wave]').forEach(b => b.classList.toggle('active', S.queue && S.queue.wave === b.dataset.wave));
+  if ($('#wlab')) { $('#wlab').textContent = S.queue && S.queue.wave ? (S.queue.wave_label || '').replace('Моя волна · ', '· ') : ''; $('#wexc').hidden = !(S.queue && S.queue.wave && S.track); }
   updateProgress();
 }
 function updateProgress() {

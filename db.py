@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS peaks(hash TEXT PRIMARY KEY, data BLOB);
 CREATE TABLE IF NOT EXISTS queue(pos INTEGER PRIMARY KEY, path TEXT);
 CREATE TABLE IF NOT EXISTS activity(day TEXT, category TEXT, app TEXT, seconds INTEGER,
   PRIMARY KEY(day, category, app));
+CREATE TABLE IF NOT EXISTS analysis(path TEXT PRIMARY KEY, mtime REAL, rms REAL, energy REAL);
 CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, ts REAL, val TEXT);
 """
 
@@ -53,6 +54,13 @@ class DB:
     def pl_delete(self, pid):
         with self.con:
             self.con.execute("DELETE FROM playlists WHERE id=?", (pid,))
+
+    def an_all(self):
+        return self.con.execute("SELECT path, mtime, rms, energy FROM analysis").fetchall()
+
+    def an_put(self, path, mtime, rms, energy):
+        with self.con:
+            self.con.execute("INSERT OR REPLACE INTO analysis VALUES(?,?,?,?)", (path, mtime, rms, energy))
 
     def pl_tracks(self, pid):
         return [r[0] for r in self.con.execute(
