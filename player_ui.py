@@ -3,7 +3,7 @@ import math
 from PySide6.QtCore import Qt, QRectF, QRect, QTimer, QSize, Signal
 from PySide6.QtGui import QPainter, QColor, QPen, QBrush, QPainterPath, QLinearGradient, QFont, QGuiApplication
 from PySide6.QtMultimedia import QMediaPlayer
-from PySide6.QtWidgets import (QWidget, QFrame, QLabel, QHBoxLayout, QVBoxLayout, QListWidgetItem,
+from PySide6.QtWidgets import (QWidget, QFrame, QLabel, QPushButton, QHBoxLayout, QVBoxLayout, QListWidgetItem,
                                QStyledItemDelegate, QMenu, QStyle, QGridLayout)
 from core import fmt_time
 from controls import IconBtn, draw_icon
@@ -11,6 +11,74 @@ from widgets import PAL, Cover, ElideLabel, EqBars, ClickSlider, DragList, AL, t
 from winutil import set_click_through, ctrl_alt, snap_delta, clamp_visible
 
 PLAYING = QMediaPlayer.PlaybackState.PlayingState
+
+
+def draw_diag(p, r, inward, color, w=2.4):
+    """Две диагональные стрелки: наружу (развернуть) или внутрь к центру (свернуть)."""
+    from PySide6.QtCore import QPointF
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(color, w)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    p.setPen(pen)
+    x, y, s = r.x(), r.y(), min(r.width(), r.height())
+    cx, cy, h = x + s / 2, y + s / 2, s * 0.15
+    a, b = QPointF(x + s * 0.30, y + s * 0.70), QPointF(x + s * 0.70, y + s * 0.30)
+    p.drawLine(a, b)
+    if inward:      # наконечники у центра, смотрят друг на друга
+        heads = ((QPointF(cx + s * 0.07, cy - s * 0.07), 1, -1), (QPointF(cx - s * 0.07, cy + s * 0.07), -1, 1))
+    else:           # наконечники на концах, смотрят наружу
+        heads = ((b, -1, 1), (a, 1, -1))
+    for tip, sx, sy in heads:
+        p.drawLine(tip, QPointF(tip.x() + sx * h, tip.y()))
+        p.drawLine(tip, QPointF(tip.x(), tip.y() + sy * h))
+
+
+class ExpandCover(Cover):
+    """Обложка в нижней панели: при наведении затемняется и показывает стрелки «развернуть плеер»."""
+    clicked = Signal()
+
+    def __init__(self, pl, size, radius):
+        super().__init__(pl, size, radius)
+        self.hover, self.rad = False, radius
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Развернуть плеер")
+
+    def enterEvent(self, e):
+        self.hover = True
+        self.update()
+
+    def leaveEvent(self, e):
+        self.hover = False
+        self.update()
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if self.hover:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(self.rect()), self.rad, self.rad)
+            p.fillPath(path, QColor(0, 0, 0, 120))
+            draw_diag(p, QRectF(self.rect()), False, QColor("white"))
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+
+
+class CollapseBtn(QPushButton):
+    """Кнопка «свернуть» (две стрелки внутрь) для полноэкранного плеера."""
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(44, 40)
+        self.setToolTip("Свернуть (Esc)")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setObjectName("chip")
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        draw_diag(p, QRectF(self.rect()), True, QColor(PAL["text"]))
 
 
 class Heart(IconBtn):
@@ -33,7 +101,7 @@ class Heart(IconBtn):
 
 class Transport(QWidget):
     """Перемешать · Назад · PLAY · Вперёд · Повтор + перемотка."""
-    def __init__(self, pl, cfg):
+    def __init__(self, pl, cfg, heart=True):
         super().__init__()
         self.pl, self.cfg = pl, cfg
         v = QVBoxLayout(self)
@@ -49,6 +117,8 @@ class Transport(QWidget):
         r.addStretch()
         for b in (self.shuf, self.prev, self.play, self.nxt, self.rep):
             r.addWidget(b)
+        if heart:                                       # лайк рядом с кнопками трека, сразу после повтора
+            r.addWidget(Heart(pl, 36))
         r.addStretch()
         v.addLayout(r)
         s = QHBoxLayout()
@@ -123,7 +193,7 @@ class NowCard(QFrame):
             col.addWidget(self.album)
             col.addStretch()
             if not tall:                      # в вертикальном виде плеер уже внизу
-                col.addWidget(Transport(pl, cfg))
+                col.addWidget(Transport(pl, cfg, heart=False))
         lay.addWidget(cover)
         lay.addLayout(col, 1)
         pl.changed.connect(self.refresh)
@@ -326,7 +396,9 @@ class PlayerBar(QFrame):
         l = QHBoxLayout(lw)
         l.setContentsMargins(0, 0, 0, 0)
         l.setSpacing(12)
-        l.addWidget(Cover(pl, 64, 12))
+        cv = ExpandCover(pl, 64, 12)
+        cv.clicked.connect(lambda: self.expand())
+        l.addWidget(cv)
         t = QVBoxLayout()
         t.setSpacing(1)
         self.title, self.artist = ElideLabel(), ElideLabel()
@@ -337,17 +409,13 @@ class PlayerBar(QFrame):
         t.addWidget(self.artist)
         t.addStretch()
         l.addLayout(t, 1)
-        l.addWidget(Heart(pl))
         tr = Transport(pl, cfg)
         tr.setMaximumWidth(640)
         rw = QWidget()
-        rw.setFixedWidth(266)
+        rw.setFixedWidth(220)
         r = QHBoxLayout(rw)
         r.setContentsMargins(0, 0, 0, 0)
         r.setSpacing(6)
-        up = tool("⌃", "chip", tip="Развернуть плеер: текст песни")
-        up.setFixedSize(40, 36)
-        up.clicked.connect(lambda: self.expand())
         mini = IconBtn("mini", 36, tip="Мини-плеер (Ctrl+Alt+M)")
         mini.clicked.connect(on_mini)
         self.mute = IconBtn("vol", 36, tip="Звук")
@@ -356,7 +424,6 @@ class PlayerBar(QFrame):
         self.vol.setValue(cfg["volume"])
         self.vol.setFixedWidth(100)
         r.addStretch()
-        r.addWidget(up)
         r.addWidget(mini)
         r.addWidget(self.mute)
         r.addWidget(self.vol)

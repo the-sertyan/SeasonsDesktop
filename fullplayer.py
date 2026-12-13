@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QPoint
 from PySide6.QtGui import QPainter, QColor, QLinearGradient
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QBoxLayout, QLabel
 from widgets import Cover, ElideLabel, tool, PAL
-from player_ui import Transport, Heart
+from player_ui import Transport, CollapseBtn
 from lyrics import LyricsView
 
 
@@ -18,16 +18,22 @@ class FullPlayer(QWidget):
         v.setContentsMargins(28, 18, 28, 18)
         v.setSpacing(10)
         top = QHBoxLayout()
-        self.down = tool("⌄", "chip", tip="Свернуть (Esc)")
-        self.down.setFixedSize(44, 40)
-        self.down.clicked.connect(self.close_)
         self.cap = QLabel("")
         self.cap.setStyleSheet("color:#ffffffaa;font-weight:700;letter-spacing:1px;background:transparent")
-        top.addWidget(self.down)
+        self.lbtn = tool("📝  Текст", "chip", True, tip="Показать или скрыть текст песни")
+        self.lbtn.setFixedHeight(40)
+        self.lbtn.setChecked(bool(win.cfg["lyrics_show"]))
+        self.lbtn.toggled.connect(self.set_lyrics)
+        self.down = CollapseBtn()                       # справа сверху
+        self.down.clicked.connect(self.close_)
+        gap = QWidget()
+        gap.setFixedWidth(self.lbtn.sizeHint().width() + 44 + 8)     # чтобы подпись была по центру
+        top.addWidget(gap)
         top.addStretch()
         top.addWidget(self.cap)
         top.addStretch()
-        top.addWidget(Heart(pl, 40))
+        top.addWidget(self.lbtn)
+        top.addWidget(self.down)
         v.addLayout(top)
         self.body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.body.setSpacing(36)
@@ -47,8 +53,10 @@ class FullPlayer(QWidget):
         self.left.setLayout(left)
         self.lyr = LyricsView(pl, win.lyrics)
         self.lyr.seek.connect(pl.mp.setPosition)
+        self.body.addStretch(0)                         # раздвигаются, когда текст скрыт: трек по центру
         self.body.addWidget(self.left)
         self.body.addWidget(self.lyr, 1)
+        self.body.addStretch(0)
         v.addLayout(self.body, 1)
         tr = Transport(pl, win.cfg)
         tr.setMaximumWidth(760)
@@ -59,7 +67,21 @@ class FullPlayer(QWidget):
         self.anim.setDuration(260)
         self.anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.anim.finished.connect(self._done)
+        self.set_lyrics(self.lbtn.isChecked(), save=False)
         self.refresh()
+
+    def set_lyrics(self, on, save=True):
+        """Текст включён: данные трека слева, текст справа. Выключен: данные трека по центру."""
+        self.lyr.setVisible(on)
+        self.body.setStretch(0, 0 if on else 1)
+        self.body.setStretch(2, 1 if on else 0)
+        self.body.setStretch(3, 0 if on else 1)
+        al = Qt.AlignmentFlag.AlignLeft if on else Qt.AlignmentFlag.AlignHCenter
+        self.title.setAlignment(al | Qt.AlignmentFlag.AlignVCenter)
+        self.artist.setAlignment(al | Qt.AlignmentFlag.AlignVCenter)
+        if save:
+            self.win.cfg["lyrics_show"] = bool(on)
+            self.win.cfg.save()
 
     def refresh(self, *_):
         t = self.pl.cur

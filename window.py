@@ -25,7 +25,7 @@ from desk_widgets import WidgetManager
 from remote.server import RemoteServer
 from winutil import save_geom, restore_geom
 from player_ui import PlayerBar, MiniPlayer
-from pages import HomePage, SeasonPage, MusicPage, GamesPage, TractorPage, SettingsPage
+from pages import HomePage, SeasonPage, MusicPage, GamesPage, SettingsPage
 
 SEASON_PAL = {"winter": ("#0f1c30", "#17294a", "#0a1424", "#7cc7ff"),
               "autumn": ("#2a1b11", "#3b281a", "#1d130c", "#f0883a"),
@@ -144,7 +144,7 @@ QListWidget#nav[compact="true"]::item{{margin:2px;padding:4px}}
 
 class MainWindow(QMainWindow):
     toast = Signal(str, str)
-    NAV = ["🏠   Главная", "🌍   Сезоны", "🎵   Музыка", "🎮   Игры", "🚜   Трактор", "⚙   Настройки"]
+    NAV = ["🏠   Главная", "🌍   Сезоны", "🎵   Музыка", "🎮   Игры", "⚙   Настройки"]
 
     def __init__(self, cfg):
         super().__init__()
@@ -205,23 +205,19 @@ class MainWindow(QMainWindow):
         self.nav.setObjectName("nav")
         self.nav.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.nav.addItems(self.NAV)
-        mini_btn = tool("Мини-плеер", "ghost")
-        mini_btn.clicked.connect(self.mini.toggle)
         sv.addWidget(self.logo)
         sv.addWidget(self.nav, 1)
         mascot = Mascot(self)
         sv.addWidget(mascot)
-        self.side, self.top, self.extras, self.portrait = side, top, (self.logo, mascot, mini_btn), None
-        sv.addWidget(mini_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.side, self.top, self.extras, self.portrait = side, top, (self.logo, mascot), None
 
         self.pages = QStackedWidget()
         self.home = HomePage(self)
         self.seasons = SeasonPage(self)
         self.music = MusicPage(self)
         self.games = GamesPage(self)
-        self.tractor = TractorPage(self)
         self.settings = SettingsPage(self)
-        for p in (self.home, self.seasons, self.music, self.games, self.tractor, self.settings):
+        for p in (self.home, self.seasons, self.music, self.games, self.settings):
             self.pages.addWidget(p)
         self.nav.currentRowChanged.connect(self.go)
         top.addWidget(side)
@@ -439,7 +435,7 @@ class MainWindow(QMainWindow):
             w.update()
 
     def sync(self):
-        for p in (self.home, self.seasons, self.tractor, self.settings):
+        for p in (self.home, self.seasons, self.settings):
             p.sync()
 
     # ---------- вертикальный экран ----------
@@ -468,7 +464,7 @@ class MainWindow(QMainWindow):
             self.nav.style().polish(self.nav)
             self.bar.set_portrait(on)
         self.music.set_portrait(on)
-        for p in (self.home, self.seasons, self.games, self.tractor, self.settings):
+        for p in (self.home, self.seasons, self.games, self.settings):
             p.set_portrait(on)
         if on:                                   # пункты меню делят ширину поровну
             w = max(60, self.width() // self.nav.count())

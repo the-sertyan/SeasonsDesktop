@@ -46,5 +46,5 @@ Name: "{autodesktop}\Seasons Desktop"; Filename: "{app}\SeasonsDesktop.exe"; Tas
 ; обычная установка — галочка «Запустить»; тихое обновление из приложения — запускаем сразу
 Filename: "{app}\SeasonsDesktop.exe"; Description: "{cm:LaunchProgram,Seasons Desktop}"; Flags: nowait postinstall skipifsilent
 ; через cmd с PYINSTALLER_RESET_ENVIRONMENT: новая версия не должна наследовать окружение старой (иначе «Failed to load Python DLL»)
-Filename: "{cmd}"; Parameters: "/c set PYINSTALLER_RESET_ENVIRONMENT=1 && start """" ""{app}\SeasonsDesktop.exe"""; Flags: nowait runhidden; Check: WizardSilent
+Filename: "{cmd}"; Parameters: "/c set ""PYINSTALLER_RESET_ENVIRONMENT=1"" & set ""_MEIPASS2="" & set ""_PYI_APPLICATION_HOME_DIR="" & set ""_PYI_ARCHIVE_FILE="" & set ""_PYI_PARENT_PROCESS_LEVEL="" & set ""_PYI_SPLASH_IPC="" & start """" ""{app}\SeasonsDesktop.exe"""; Flags: nowait runhidden; Check: WizardSilent
 ; Настройки и плейлисты в %APPDATA%\SeasonsDesktop при удалении и обновлении не затрагиваются

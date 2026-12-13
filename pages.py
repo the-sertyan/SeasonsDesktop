@@ -602,6 +602,11 @@ class MusicPage(QWidget):
         if self.cur == pid:
             self.rebuild()
 
+    def remove_path(self, pid, path):
+        self.db.pl_remove(pid, path)
+        if self.cur == pid:
+            self.rebuild()
+
     def remove_from(self, gi):
         if self.cur is not None:
             self.db.pl_remove(self.cur, self.pl.tracks[gi]["path"])
@@ -653,8 +658,11 @@ class MusicPage(QWidget):
         fav = pl.is_fav(gi)
         acts[m.addAction("Убрать из избранного" if fav else "♥   В избранное")] = lambda: pl.toggle_fav(gi)
         sub = m.addMenu("Добавить в плейлист")
+        path = pl.tracks[gi]["path"]
         for pid, name in self.db.playlists():
-            acts[sub.addAction(name)] = lambda pid=pid: self.add_to(pid, [gi])
+            has = path in self.db.pl_tracks(pid)                     # трек уже в плейлисте → галочка; клик убирает его
+            act = sub.addAction(("✓   " if has else "      ") + name)
+            acts[act] = (lambda pid=pid: self.remove_path(pid, path)) if has else (lambda pid=pid: self.add_to(pid, [gi]))
         acts[sub.addAction("＋ Новый плейлист…")] = lambda: self.add_to(self.new_playlist(), [gi])
         if self.cur is not None:
             acts[m.addAction("Убрать из плейлиста")] = lambda: self.remove_from(gi)
@@ -740,12 +748,7 @@ class MusicPage(QWidget):
             self.list.viewport().update()
 
     def on_changed(self):
-        for r in range(self.list.count()):
-            it = self.list.item(r)
-            if it.data(Qt.ItemDataRole.UserRole) == self.pl.i:
-                self.list.scrollToItem(it, QListWidget.ScrollHint.EnsureVisible)
-                break
-        self.list.viewport().update()
+        self.list.viewport().update()               # только подсветка играющего: прокрутку списка не трогаем
 
     def on_tick(self):
         left = self.pl.sleep_left()
@@ -879,58 +882,21 @@ class GamesPage(Page):
 
 
 # ============================ Трактор ============================
-class TractorPage(Page):
-    def __init__(self, win):
-        super().__init__(win)
-        cfg = self.cfg
-        self.head("Трактор", "Мини-трактор работает зимой (сгребает снег) и осенью (убирает листья).")
-        self.prev = TractorPreview(cfg)
-        self.v.addWidget(self.prev)
-        l = self.card("Поведение")
-        self.switch(l, "Трактор включён", "Выезжает на нижний край экрана", "tractor")
-        self.seg(l, "Режим", "Когда трактору выезжать на работу", "tractor_mode",
-                 [("auto", "По необходимости"), ("patrol", "Патруль"), ("manual", "По кнопке")])
-        self.stepper(l, "Размер", "Масштаб трактора на экране", "tractor_size", 50, 200, 10,
-                     lambda v: f"{v}%", lambda _: self.prev.update())
-        self.stepper(l, "Скорость", "Как быстро он ездит", "tractor_speed", 30, 250, 10, lambda v: f"{v}%")
-        self.switch(l, "Дымок из трубы", "Небольшая анимация выхлопа", "tractor_smoke",
-                    lambda _: self.prev.update())
-        l2 = self.card("Цвет")
-        crow = QHBoxLayout()
-        crow.setSpacing(6)
-        self.grp, self.dots = QButtonGroup(self), {}
-        for c in TRACTOR_COLORS:
-            d = ColorDot(c)
-            d.clicked.connect(lambda _, c=c: self.set_color(c))
-            self.grp.addButton(d)
-            crow.addWidget(d)
-            self.dots[c] = d
-        crow.addStretch()
-        l2.addLayout(crow)
-        call = tool("🚜  Вызвать трактор сейчас", "primary")
-        call.clicked.connect(win.call_tractor)
-        self.v.addWidget(call, 0, Qt.AlignmentFlag.AlignLeft)
-        self.v.addStretch()
-        self.sync()
-
-    def set_color(self, c):
-        self.cfg["tractor_color"] = c
-        self.cfg.save()
-        self.prev.update()
-
-    def sync(self):
-        super().sync()
-        d = self.dots.get(self.cfg["tractor_color"])
-        if d:
-            d.setChecked(True)
-
-
 # ============================ Настройки ============================
 SEASON_OPTS = [("winter", "Зима"), ("autumn", "Осень"), ("spring", "Весна"), ("summer", "Лето")]
 
 
 class SettingsPage(Page):
-    TABS = ["Основные", "Эффекты", "Музыка", "Мини-плеер", "Клавиши", "Виджеты", "Игры", "Система", "Телефон"]
+    TABS = ["Основные", "Эффекты", "Музыка", "Клавиши", "Виджеты", "Игры", "Discord", "Телефон", "Система"]
+    LAYOUT = [["main_0", "main_1"],
+              ["fx_0", "fx_1", "fx_2", "tractor", "widgets_4"],
+              ["music_0", "mini_0"],
+              ["keys_0"],
+              ["widgets_0", "widgets_1", "widgets_2", "widgets_3"],
+              ["games_0"],
+              ["games_1"],
+              ["phone"],
+              ["system_0", "system_1", "main_2"]]
 
     def __init__(self, win):
         super().__init__(win)
@@ -942,18 +908,18 @@ class SettingsPage(Page):
             b = tool(name, "chip", True)
             b.clicked.connect(lambda _, i=i: self.switch_tab(i))
             self.tabgrp.addButton(b)
-            grid.addWidget(b, i // 4, i % 4)
+            grid.addWidget(b, i // 5, i % 5)
         self.v.addLayout(grid)
         self.v.addWidget(self.stack)
         v0 = self.v
-        for build in (self._main, self._fx, self._music, self._mini, self._keys, self._widgets, self._games,
-                      self._system, self._phone):
+        for keys in self.LAYOUT:
             sec = QWidget()
             lay = QVBoxLayout(sec)
             lay.setContentsMargins(0, 0, 0, 0)
             lay.setSpacing(14)
             self.v = lay                                    # card() добавляет карточки в текущую вкладку
-            build()
+            for k in keys:
+                (self._phone if k == "phone" else getattr(self, "_card_" + k))()
             lay.addStretch()
             self.stack.addWidget(sec)
             self.pages_.append(sec)
@@ -976,11 +942,14 @@ class SettingsPage(Page):
         self.stack.updateGeometry()
 
     # ---------- вкладки ----------
-    def _main(self):
+    def _card_main_0(self):
         win, cfg = self.win, self.cfg
         l = self.card("Оформление")
         self.seg(l, "Тема", "«Сезонная» меняет цвета приложения вместе со временем года", "theme",
                  [(v, k) for k, v in THEMES.items()], lambda _: win.restyle())
+
+    def _card_main_1(self):
+        win, cfg = self.win, self.cfg
         l = self.card("Запуск")
         self.switch(l, "Запускать вместе с Windows", "Сразу сворачивается в трей", "autostart", set_autostart)
         self.switch(l, "Включать музыку при запуске", "", "autoplay")
@@ -988,16 +957,20 @@ class SettingsPage(Page):
         self.switch(l, "Запоминать положение и размер окон",
                     "Главное окно, мини-плеер и виджеты возвращаются на своё место (учитывается монитор)",
                     "remember_geom")
+
+    def _card_main_2(self):
+        win, cfg = self.win, self.cfg
         l = self.card("Данные")
         b = tool("Сбросить настройки", "ghost")
         b.clicked.connect(self.reset)
         self.row(l, "Сбросить настройки", "Избранное, плейлисты, игры и статистика сохранятся", b)
-        about = QLabel("Seasons Desktop 4.0 · Пробел — пауза · Ctrl+←/→ — трек · Ctrl+F — поиск по музыке")
+        from version import VERSION
+        about = QLabel(f"Seasons Desktop {VERSION} · Пробел — пауза · Ctrl+←/→ — трек · Ctrl+F — поиск по музыке")
         about.setObjectName("muted")
         about.setWordWrap(True)
         l.addWidget(about)
 
-    def _fx(self):
+    def _card_fx_0(self):
         win, cfg = self.win, self.cfg
         l = self.card("Эффекты на рабочем столе")
         self.stepper(l, "Плотность частиц", "Сколько снежинок, листьев или капель", "density", 10, 100, 10, lambda v: f"{v}%")
@@ -1010,6 +983,9 @@ class SettingsPage(Page):
         self.seg(l, "Частота кадров", "Меньше кадров — легче для ПК", "fps",
                  [(20, "20"), (30, "30"), (45, "45"), (60, "60")])
         self.switch(l, "Эффекты по погоде", "Если за окном дождь или снег — на рабочем столе тоже", "weather_fx")
+
+    def _card_fx_1(self):
+        win, cfg = self.win, self.cfg
         l = self.card("Погода")
         self.city = QLineEdit(cfg["city"])
         self.city.setPlaceholderText("Ваш город, например Amsterdam")
@@ -1027,6 +1003,9 @@ class SettingsPage(Page):
         self.wstat.setObjectName("rd")
         l.addWidget(self.wstat)
         self.seg(l, "Единицы", "Температура", "units", [("c", "°C"), ("f", "°F")], lambda _: win.weather.refresh())
+
+    def _card_fx_2(self):
+        win, cfg = self.win, self.cfg
         l = self.card("Сезонный скринсейвер")
         self.switch(l, "Включать скринсейвер после простоя",
                     "Определяется по вводу (GetLastInputInfo). Не включается при блокировке экрана, "
@@ -1040,7 +1019,7 @@ class SettingsPage(Page):
         t.clicked.connect(lambda: win.saver.start(test=True))
         self.row(l, "Проверка", "Любое движение мыши или нажатие клавиши закрывает скринсейвер", t)
 
-    def _music(self):
+    def _card_music_0(self):
         win = self.win
         l = self.card("Воспроизведение")
         self.switch(l, "Плавное нарастание громкости", "При смене трека", "fade")
@@ -1068,7 +1047,7 @@ class SettingsPage(Page):
         info.setWordWrap(True)
         l.addWidget(info)
 
-    def _mini(self):
+    def _card_mini_0(self):
         win, cfg = self.win, self.cfg
         l = self.card("Мини-плеер")
         self.stepper(l, "Прозрачность", "30–100%", "mini_opacity", 30, 100, 5, lambda v: f"{v}%", lambda _: win.mini.apply())
@@ -1085,7 +1064,7 @@ class SettingsPage(Page):
         b.clicked.connect(win.mini.toggle)
         self.row(l, "Мини-плеер", "Положение и размер запоминаются", b)
 
-    def _keys(self):
+    def _card_keys_0(self):
         win, cfg = self.win, self.cfg
         l = self.card("Горячие клавиши")
         self.switch(l, "Глобальные горячие клавиши", "Работают поверх игр. Медиа-клавиши клавиатуры включаются вместе с ними",
@@ -1105,17 +1084,25 @@ class SettingsPage(Page):
         b.clicked.connect(self.reset_keys)
         self.row(l, "Сброс", "Нажмите на поле и введите комбинацию · Backspace — очистить · Esc — отмена", b)
 
-    def _widgets(self):
+    def _card_widgets_0(self):
         win, cfg = self.win, self.cfg
         ap = lambda *_: win.widgets.apply()
         l = self.card("Виджеты рабочего стола")
         self.switch(l, "Режим перемещения", "Показывает рамки, виджеты можно таскать. Без него они пропускают клики; "
                        "зажмите Ctrl+Alt, чтобы двигать временно", "w_edit", ap)
+
+    def _card_widgets_1(self):
+        win, cfg = self.win, self.cfg
+        ap = lambda *_: win.widgets.apply()
         l = self.card("Часы, секундомер, таймер")
         self.switch(l, "Показывать", "", "w_clock", ap)
         self.seg(l, "Режим", "", "w_clock_mode", [("clock", "Часы"), ("clock_date", "Часы + дата"),
                                                  ("stopwatch", "Секундомер"), ("countdown", "Таймер")], ap)
         self.stepper(l, "Обратный отсчёт", "Длительность таймера", "w_clock_cd", 1, 180, 5, lambda v: f"{v} мин", ap)
+
+    def _card_widgets_2(self):
+        win, cfg = self.win, self.cfg
+        ap = lambda *_: win.widgets.apply()
         l = self.card("Погода, валюты и акции")
         self.switch(l, "Погода", "Плитка с текущей погодой; клик — подробности", "w_weather", ap)
         self.switch(l, "Курсы валют", "open.er-api.com (запасной — frankfurter.app), кэш 1 час", "w_rates", ap)
@@ -1123,15 +1110,23 @@ class SettingsPage(Page):
         self.text(l, "Валюты (до 3)", "Через запятую", "rates_list", 200, "USD,GBP,PLN", ap)
         self.switch(l, "Акции", "Yahoo Finance (запасной — Stooq), кэш 10 минут", "w_stocks", ap)
         self.text(l, "Тикеры (до 3)", "Через запятую", "stocks_list", 200, "AAPL,NVDA,TSLA", ap)
+
+    def _card_widgets_3(self):
+        win, cfg = self.win, self.cfg
+        ap = lambda *_: win.widgets.apply()
         l = self.card("Система")
         self.switch(l, "Системный монитор", "CPU, RAM, GPU (NVIDIA), VRAM, температуры. Нет датчика — «—»", "w_sys", ap)
         self.switch(l, "Сетевой трафик", "Скорость и график за 60 секунд", "w_net", ap)
         self.switch(l, "Учёт времени за ПК", "Сводка за сегодня (нужно включить учёт во вкладке «Система»)", "w_time", ap)
+
+    def _card_widgets_4(self):
+        win, cfg = self.win, self.cfg
+        ap = lambda *_: win.widgets.apply()
         l = self.card("Маскот")
         self.switch(l, "Живой маскот в меню", "Реагирует на время суток, погоду, музыку и усталость", "mascot_live")
         self.stepper(l, "Устаёт через", "Часов непрерывной работы за ПК", "tired_h", 1, 12, 1, lambda v: f"{v} ч")
 
-    def _games(self):
+    def _card_games_0(self):
         win, cfg = self.win, self.cfg
         l = self.card("Игровой режим")
         self.switch(l, "Включить игровой режим", "Подстраивать приложение под запущенную игру", "game_mode")
@@ -1144,6 +1139,9 @@ class SettingsPage(Page):
         self.steam_lbl.setObjectName("rd")
         self.steam_lbl.setWordWrap(True)
         l.addWidget(self.steam_lbl)
+
+    def _card_games_1(self):
+        win, cfg = self.win, self.cfg
         l = self.card("Discord")
         self.switch(l, "Статус в Discord (Rich Presence)", "Показывает, какой трек слушаете и во что играете",
                     "discord", lambda _: win.presence())
@@ -1171,7 +1169,7 @@ class SettingsPage(Page):
         self.dlbl.setObjectName("rd")
         l.addWidget(self.dlbl)
 
-    def _system(self):
+    def _card_system_0(self):
         win = self.win
         from version import VERSION
         l = self.card("Обновления")
@@ -1182,6 +1180,10 @@ class SettingsPage(Page):
         wn = tool("Показать", "chip")
         wn.clicked.connect(lambda: win.updater.whats_new(True))
         self.row(l, "Что нового", "Описание текущей версии", wn)
+
+    def _card_system_1(self):
+        win = self.win
+        from version import VERSION
         l = self.card("Учёт времени за компьютером")
         self.switch(l, "Вести учёт времени", "Сколько вы работали, играли и слушали музыку. По умолчанию выключено",
                     "track_time")
@@ -1197,6 +1199,40 @@ class SettingsPage(Page):
         note.setObjectName("rd")
         note.setWordWrap(True)
         l.addWidget(note)
+
+    def _card_tractor(self):
+        win, cfg = self.win, self.cfg
+        l = self.card("🚜  Трактор")
+        self.prev = TractorPreview(cfg)
+        l.addWidget(self.prev)
+        l.addSpacing(8)
+        self.switch(l, "Трактор включён", "Мини-трактор сгребает снег зимой и убирает листья осенью, выезжая на нижний край экрана", "tractor")
+        self.seg(l, "Режим", "Когда трактору выезжать на работу", "tractor_mode",
+                 [("auto", "По необходимости"), ("patrol", "Патруль"), ("manual", "По кнопке")])
+        self.stepper(l, "Размер", "Масштаб трактора на экране", "tractor_size", 50, 200, 10,
+                     lambda v: f"{v}%", lambda _: self.prev.update())
+        self.stepper(l, "Скорость", "Как быстро он ездит", "tractor_speed", 30, 250, 10, lambda v: f"{v}%")
+        self.switch(l, "Дымок из трубы", "Небольшая анимация выхлопа", "tractor_smoke", lambda _: self.prev.update())
+        box = QWidget()
+        crow = QHBoxLayout(box)
+        crow.setContentsMargins(0, 0, 0, 0)
+        crow.setSpacing(6)
+        self.grp, self.dots = QButtonGroup(self), {}
+        for c in TRACTOR_COLORS:
+            d = ColorDot(c)
+            d.clicked.connect(lambda _, c=c: self.set_color(c))
+            self.grp.addButton(d)
+            crow.addWidget(d)
+            self.dots[c] = d
+        self.row(l, "Цвет", "Цвет трактора", box)
+        call = tool("🚜  Вызвать", "chip")
+        call.clicked.connect(win.call_tractor)
+        self.row(l, "Вызвать трактор сейчас", "Выехать на работу прямо сейчас", call)
+
+    def set_color(self, c):
+        self.cfg["tractor_color"] = c
+        self.cfg.save()
+        self.prev.update()
 
     def _phone(self):
         from remote.ui import PhonePanel
@@ -1305,3 +1341,6 @@ class SettingsPage(Page):
         self.dev.blockSignals(True)
         self.dev.setCurrentText(self.cfg["audio_device"] or "Системное по умолчанию")
         self.dev.blockSignals(False)
+        d = getattr(self, "dots", {}).get(self.cfg["tractor_color"])
+        if d:
+            d.setChecked(True)
