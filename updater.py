@@ -15,6 +15,15 @@ def parse_version(v):
     return tuple(nums + [0] * (4 - len(nums))) + ((0,) if "-" in (v or "") else (1,))
 
 
+def clean_env(env=None):
+    """Окружение без служебных переменных PyInstaller. Иначе новая версия, запущенная установщиком, решит, что она
+    дочерний процесс старой, и будет искать python311.dll в её временной папке, которая уже удалена."""
+    e = {k: v for k, v in (os.environ if env is None else env).items()
+         if not k.startswith("_PYI") and k != "_MEIPASS2"}
+    e["PYINSTALLER_RESET_ENVIRONMENT"] = "1"             # PyInstaller 6.9+: запускаемое приложение — независимый экземпляр
+    return e
+
+
 def fetch_latest(repo, timeout=8):
     """Последний релиз → {version, notes, url, name, size, sha256} или None, если подходящего файла нет."""
     with urllib.request.urlopen(urllib.request.Request(API.format(repo), headers=UA), timeout=timeout) as r:
@@ -201,7 +210,7 @@ class Updater(QObject):
             return
         flags = 0x00000008 | 0x00000200                    # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         subprocess.Popen([path, "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
-                         creationflags=flags, close_fds=True)
+                         creationflags=flags, close_fds=True, env=clean_env())
         QTimer.singleShot(300, self._quit)
 
     def _quit(self):
