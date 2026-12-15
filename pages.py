@@ -7,7 +7,7 @@ from PySide6.QtMultimedia import QMediaDevices
 from PySide6.QtWidgets import (QWidget, QFrame, QLabel, QHBoxLayout, QVBoxLayout, QGridLayout,
                                QScrollArea, QComboBox, QLineEdit, QListWidget, QListWidgetItem,
                                QMenu, QFileDialog, QButtonGroup, QMessageBox, QInputDialog,
-                               QStackedWidget, QSizePolicy)
+                               QStackedWidget, QSizePolicy, QCheckBox)
 from PySide6.QtGui import QKeySequence
 from core import SEASONS, THEMES, TRACTOR_COLORS, current_season, next_season, fmt_long, set_autostart
 from controls import Switch, Stepper, Segmented, KeyCapture, make_row, sep
