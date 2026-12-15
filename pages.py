@@ -1255,29 +1255,113 @@ class SettingsPage(Page):
         self.cfg.save()
         self.prev.update()
 
+    def set_light_device_enabled(self, index, enabled):
+        devices = self.cfg.get("light_devices") or []
+
+        if 0 <= index < len(devices):
+            devices[index]["enabled"] = bool(enabled)
+
+            self.cfg["light_devices"] = devices
+            self.cfg.save()
+
+            if not enabled:
+                self.win.light.start()
+                self.win.light.q.put((
+                    "device_off",
+                    devices[index].get("id"),
+                ))
+            else:
+                self.win.light.refresh()
+
+    def refresh_light_devices(self):
+        if not hasattr(self, "light_devices_layout"):
+            return
+
+        while self.light_devices_layout.count():
+            item = self.light_devices_layout.takeAt(0)
+            widget = item.widget()
+
+            if widget:
+                widget.deleteLater()
+
+        devices = self.cfg.get("light_devices") or []
+
+        if not devices:
+            note = QLabel(
+                "Устройства ещё не импортированы. "
+                "Можно импортировать devices.json из TinyTuya."
+            )
+            note.setObjectName("muted")
+            note.setWordWrap(True)
+            self.light_devices_layout.addWidget(note)
+            return
+
+        for index, device in enumerate(devices):
+            checkbox = QCheckBox(
+                device.get("name") or device.get("id", "Tuya")
+            )
+            checkbox.setChecked(
+                bool(device.get("enabled", True))
+            )
+
+            checkbox.toggled.connect(
+                lambda checked, i=index:
+                    self.set_light_device_enabled(i, checked)
+            )
+
+            self.light_devices_layout.addWidget(checkbox)
+
     def _card_light_0(self):
         win, cfg = self.win, self.cfg
         l = self.card("💡  Подсветка под обложку (Tuya / Smart Life)")
-        self.switch(l, "Цвет ленты под обложку трека", "Лента по Wi-Fi меняет цвет вместе с треком; без обложки берётся цвет сезона",
-                    "light_on", lambda _: win.light.refresh())
+
+        self.switch(
+            l,
+            "Цвет всех выбранных устройств под обложку трека",
+            "LED-лента и RGB-лампы получают один и тот же цвет; "
+            "без обложки берётся цвет сезона",
+            "light_on",
+            lambda _: win.light.refresh(),
+        )
+
         self.light_status = QLabel("")
         self.light_status.setObjectName("muted")
         self.light_status.setWordWrap(True)
         self.row(l, "Состояние", "", self.light_status)
+
         imp = tool("📂  Импортировать devices.json…", "chip")
         imp.clicked.connect(self.import_tuya)
+
         test = tool("✨  Проверить", "chip")
         test.clicked.connect(win.light.test)
+
         box = QWidget()
         bl = QHBoxLayout(box)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.addWidget(imp)
         bl.addWidget(test)
-        self.row(l, "Подключение", "Файл devices.json получается один раз (инструкция ниже)", box)
-        self.text(l, "IP-адрес ленты", "Лучше закрепить его за лентой в настройках роутера", "light_ip", 160, "192.168.0.29",
-                  lambda _: win.light.refresh())
-        self.text(l, "ID устройства", "Заполняется при импорте", "light_id", 240, "", lambda _: win.light.refresh())
-        self.text(l, "Локальный ключ", "Хранится только на этом компьютере", "light_key", 240, "", lambda _: win.light.refresh())
+
+        self.row(
+            l,
+            "Подключение",
+            "Импорт добавляет все найденные RGB-устройства",
+            box,
+        )
+
+        self.light_devices_box = QWidget()
+        self.light_devices_layout = QVBoxLayout(self.light_devices_box)
+        self.light_devices_layout.setContentsMargins(0, 0, 0, 0)
+        self.light_devices_layout.setSpacing(5)
+
+        self.row(
+            l,
+            "Индивидуальное включение",
+            "Отметьте устройства, которыми должна управлять подсветка",
+            self.light_devices_box,
+        )
+
+        self.refresh_light_devices()
+
         win.light.status.connect(self.set_light_status)
         self.set_light_status(win.light.state)
 
@@ -1301,39 +1385,108 @@ class SettingsPage(Page):
         steps.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.LinksAccessibleByMouse)
         l.addWidget(steps)
 
-    def set_light_status(self, s):
+    def set_light_status(self, state):
         from tuya_light import STATUS_TEXT
-        self.light_status.setText(STATUS_TEXT.get(s, s))
+        self.light_status.setText(
+            STATUS_TEXT.get(state, state)
+        )
 
     def import_tuya(self):
-        from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
         from tuya_light import parse_devices
-        p, _ = QFileDialog.getOpenFileName(self, "devices.json", os.path.expanduser("~"), "devices.json (*.json)")
-        if not p:
+
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "devices.json",
+            os.path.expanduser("~"),
+            "devices.json (*.json)",
+        )
+
+        if not path:
             return
+
         try:
-            devs = parse_devices(p)
-        except Exception as e:
-            QMessageBox.warning(self, "Подсветка", f"Не удалось прочитать файл:\n{e}")
+            found = parse_devices(path)
+        except Exception as error:
+            QMessageBox.warning(
+                self,
+                "Подсветка",
+                f"Не удалось прочитать файл:\n{error}",
+            )
             return
-        if not devs:
-            QMessageBox.warning(self, "Подсветка", "В файле не найдено ни одной цветной ленты или лампы.")
+
+        if not found:
+            QMessageBox.warning(
+                self,
+                "Подсветка",
+                "В файле не найдено ни одной RGB-лампы "
+                "или цветной LED-ленты с локальным ключом.",
+            )
             return
-        d = devs[0]
-        if len(devs) > 1:
-            names = [x["name"] for x in devs]
-            n, ok = QInputDialog.getItem(self, "Подсветка", "Какое устройство использовать?", names, 0, False)
-            if not ok:
-                return
-            d = devs[names.index(n)]
-        self.cfg["light_id"], self.cfg["light_key"], self.cfg["light_ver"] = d["id"], d["key"], d["ver"]
-        if d["ip"]:
-            self.cfg["light_ip"] = d["ip"]
+
+        previous = {
+            device.get("id"): device
+            for device in (self.cfg.get("light_devices") or [])
+        }
+
+        devices = []
+        missing_ip = []
+
+        for device in found:
+            item = dict(device)
+            old = previous.get(item["id"], {})
+
+            item["enabled"] = old.get("enabled", True)
+            item["ver"] = item.get("ver") or old.get("ver", 0)
+
+            if not item.get("ip"):
+                missing_ip.append(
+                    item.get("name", item["id"])
+                )
+
+            devices.append(item)
+
+        self.cfg["light_devices"] = devices
+
+        # Старые одиночные поля оставляем для совместимости.
+        # Если найдена LED-лента, она остаётся основным legacy-устройством.
+        legacy = next(
+            (
+                device for device in devices
+                if "лент" in device.get("name", "").lower()
+            ),
+            devices[0],
+        )
+
+        self.cfg["light_id"] = legacy["id"]
+        self.cfg["light_key"] = legacy["key"]
+        self.cfg["light_ver"] = legacy["ver"]
+        self.cfg["light_ip"] = legacy.get("ip", "")
+
         self.cfg.save()
+
+        self.refresh_light_devices()
         self.sync()
-        if not d["ip"]:
-            QMessageBox.information(self, "Подсветка", "В файле нет IP-адреса. Выполните в консоли «py -m tinytuya scan», затем импортируйте файл снова или впишите IP вручную.")
         self.win.light.refresh()
+
+        message = (
+            f"Импортировано устройств: {len(devices)}. "
+            "Все устройства отмечены для управления одним цветом."
+        )
+
+        if missing_ip:
+            message += (
+                "\nНет IP-адреса у: "
+                + ", ".join(missing_ip)
+                + ". Выполните «py -m tinytuya scan» "
+                "и повторите импорт."
+            )
+
+        QMessageBox.information(
+            self,
+            "Подсветка",
+            message,
+        )
 
     def _phone(self):
         from remote.ui import PhonePanel

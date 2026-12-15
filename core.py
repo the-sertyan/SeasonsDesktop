@@ -16,7 +16,7 @@ DEFAULTS = {
     "favs": [], "last_track": "", "stats": {},
     "city": "Lelystad", "units": "c", "weather_fx": False, "hotkeys": False,
     "game_mode": True, "game_music": "duck", "game_hide_fx": True, "break_min": 0,
-    "discord": False, "discord_app_id": "", "discord_game": True, "discord_image": "", "light_on": False, "light_id": "", "light_ip": "", "light_key": "", "light_ver": 0.0, "light_bright": 100, "light_mode": "fixed", "light_pause_dim": True, "light_off_min": 5, "lyrics_show": True, "normalize": True, "crossfade": 0, "tod": {}, "excluded": [], "last_version": "", "auto_update": True, "update_checked": 0, "update_skip": "", "discord_mode": "both", "notify_track": True, "lyrics_online": True, "plays": {}, "skips": {}, "discord_cover": True, "discord_buttons": True, "discord_pause": True,
+    "discord": False, "discord_app_id": "", "discord_game": True, "discord_image": "", "light_on": False, "light_devices": [], "light_id": "", "light_ip": "", "light_key": "", "light_ver": 0.0, "light_bright": 100, "light_mode": "fixed", "light_pause_dim": True, "light_off_min": 5, "lyrics_show": True, "normalize": True, "crossfade": 0, "tod": {}, "excluded": [], "last_version": "", "auto_update": True, "update_checked": 0, "update_skip": "", "discord_mode": "both", "notify_track": True, "lyrics_online": True, "plays": {}, "skips": {}, "discord_cover": True, "discord_buttons": True, "discord_pause": True,
     "games": [], "game_stats": {}, "game_day": {},
     # --- мини-плеер, хоткеи, очередь ---
     "hotkey_map": {}, "mini_opacity": 100, "mini_click": False, "mini_scale": 100,
