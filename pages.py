@@ -886,8 +886,28 @@ class GamesPage(Page):
 SEASON_OPTS = [("winter", "Зима"), ("autumn", "Осень"), ("spring", "Весна"), ("summer", "Лето")]
 
 
+TUYA_HELP = (
+    "<ol style='margin-left:-18px'>"
+    "<li>Убедитесь, что лента добавлена в приложение <b>Smart Life</b> и там работает.</li>"
+    "<li>Зарегистрируйтесь на <a href='https://iot.tuya.com'>iot.tuya.com</a> (бесплатно). Откройте <b>Cloud → Development → Create Cloud Project</b>: "
+    "Industry — <i>Smart Home</i>, Development Method — <i>Smart Home</i>, Data Center — как у вашего аккаунта Smart Life "
+    "(Я → настройки → «Аккаунт и безопасность» → «Регион»; для Европы <i>Central Europe</i>).</li>"
+    "<li>Подпишитесь на сервисы <b>IoT Core</b> и <b>Authorization Token Management</b> (бесплатно).</li>"
+    "<li>В проекте: <b>Devices → Link Tuya App Account → Add App Account</b>, отсканируйте QR-код в Smart Life "
+    "(значок сканера в «Я»), выберите «Автоматическая привязка». Лента появится в списке.</li>"
+    "<li>На вкладке <b>Overview</b> скопируйте <i>Access ID</i> и <i>Access Secret</i> (никому их не показывайте).</li>"
+    "<li>В консоли: <code>py -m pip install tinytuya</code>, затем <code>py -m tinytuya wizard</code>. Введите Access ID и Access Secret, "
+    "ID любого устройства из списка, регион (<code>eu</code> — Центральная Европа, <code>eu-w</code> — Западная, <code>us</code>, <code>sg</code>), "
+    "на «Download DP Name mappings?» и «Poll local devices?» ответьте <code>Y</code>.</li>"
+    "<li>В папке, где запускали консоль (обычно <code>C:\\Users\\ваше_имя</code>), появится <b>devices.json</b>. "
+    "Нажмите «Импортировать devices.json…» выше и выберите его.</li>"
+    "</ol>"
+    "<p>Закройте Smart Life на телефоне, пока работает подсветка: часть лент принимает одно локальное подключение. "
+    "Файлы devices.json и tinytuya.json содержат ключи: не публикуйте их.</p>")
+
+
 class SettingsPage(Page):
-    TABS = ["Основные", "Эффекты", "Музыка", "Клавиши", "Виджеты", "Игры", "Discord", "Телефон", "Система"]
+    TABS = ["Основные", "Эффекты", "Музыка", "Клавиши", "Виджеты", "Игры", "Discord", "Свет", "Телефон", "Система"]
     LAYOUT = [["main_0", "main_1"],
               ["fx_0", "fx_1", "fx_2", "tractor", "widgets_4"],
               ["music_0", "mini_0"],
@@ -895,6 +915,7 @@ class SettingsPage(Page):
               ["widgets_0", "widgets_1", "widgets_2", "widgets_3"],
               ["games_0"],
               ["games_1"],
+              ["light_0", "light_1", "light_2"],
               ["phone"],
               ["system_0", "system_1", "main_2"]]
 
@@ -1233,6 +1254,86 @@ class SettingsPage(Page):
         self.cfg["tractor_color"] = c
         self.cfg.save()
         self.prev.update()
+
+    def _card_light_0(self):
+        win, cfg = self.win, self.cfg
+        l = self.card("💡  Подсветка под обложку (Tuya / Smart Life)")
+        self.switch(l, "Цвет ленты под обложку трека", "Лента по Wi-Fi меняет цвет вместе с треком; без обложки берётся цвет сезона",
+                    "light_on", lambda _: win.light.refresh())
+        self.light_status = QLabel("")
+        self.light_status.setObjectName("muted")
+        self.light_status.setWordWrap(True)
+        self.row(l, "Состояние", "", self.light_status)
+        imp = tool("📂  Импортировать devices.json…", "chip")
+        imp.clicked.connect(self.import_tuya)
+        test = tool("✨  Проверить", "chip")
+        test.clicked.connect(win.light.test)
+        box = QWidget()
+        bl = QHBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.addWidget(imp)
+        bl.addWidget(test)
+        self.row(l, "Подключение", "Файл devices.json получается один раз (инструкция ниже)", box)
+        self.text(l, "IP-адрес ленты", "Лучше закрепить его за лентой в настройках роутера", "light_ip", 160, "192.168.0.29",
+                  lambda _: win.light.refresh())
+        self.text(l, "ID устройства", "Заполняется при импорте", "light_id", 240, "", lambda _: win.light.refresh())
+        self.text(l, "Локальный ключ", "Хранится только на этом компьютере", "light_key", 240, "", lambda _: win.light.refresh())
+        win.light.status.connect(self.set_light_status)
+        self.set_light_status(win.light.state)
+
+    def _card_light_1(self):
+        win, cfg = self.win, self.cfg
+        l = self.card("Поведение света")
+        self.stepper(l, "Яркость", "Яркость ленты в процентах", "light_bright", 5, 100, 5, lambda v: f"{v}%",
+                     lambda _: win.light.refresh())
+        self.seg(l, "Режим яркости", "Постоянная или мягче вечером и ночью", "light_mode",
+                 [("fixed", "Постоянная"), ("time", "По времени суток")], lambda _: win.light.refresh())
+        self.switch(l, "Приглушать на паузе", "На паузе яркость падает до 30%", "light_pause_dim", lambda _: win.light.refresh())
+        self.stepper(l, "Выключать после паузы", "Через сколько минут паузы лента гаснет; 0 — не выключать", "light_off_min", 0, 60, 1,
+                     lambda v: f"{v} мин" if v else "никогда")
+
+    def _card_light_2(self):
+        l = self.card("Как получить devices.json")
+        steps = QLabel(TUYA_HELP)
+        steps.setWordWrap(True)
+        steps.setTextFormat(Qt.TextFormat.RichText)
+        steps.setOpenExternalLinks(True)
+        steps.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        l.addWidget(steps)
+
+    def set_light_status(self, s):
+        from tuya_light import STATUS_TEXT
+        self.light_status.setText(STATUS_TEXT.get(s, s))
+
+    def import_tuya(self):
+        from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+        from tuya_light import parse_devices
+        p, _ = QFileDialog.getOpenFileName(self, "devices.json", os.path.expanduser("~"), "devices.json (*.json)")
+        if not p:
+            return
+        try:
+            devs = parse_devices(p)
+        except Exception as e:
+            QMessageBox.warning(self, "Подсветка", f"Не удалось прочитать файл:\n{e}")
+            return
+        if not devs:
+            QMessageBox.warning(self, "Подсветка", "В файле не найдено ни одной цветной ленты или лампы.")
+            return
+        d = devs[0]
+        if len(devs) > 1:
+            names = [x["name"] for x in devs]
+            n, ok = QInputDialog.getItem(self, "Подсветка", "Какое устройство использовать?", names, 0, False)
+            if not ok:
+                return
+            d = devs[names.index(n)]
+        self.cfg["light_id"], self.cfg["light_key"], self.cfg["light_ver"] = d["id"], d["key"], d["ver"]
+        if d["ip"]:
+            self.cfg["light_ip"] = d["ip"]
+        self.cfg.save()
+        self.sync()
+        if not d["ip"]:
+            QMessageBox.information(self, "Подсветка", "В файле нет IP-адреса. Выполните в консоли «py -m tinytuya scan», затем импортируйте файл снова или впишите IP вручную.")
+        self.win.light.refresh()
 
     def _phone(self):
         from remote.ui import PhonePanel

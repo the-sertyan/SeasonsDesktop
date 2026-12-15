@@ -9,3 +9,7 @@ icon.ico
 .env
 version.tmp
 selftest_remote.txt
+devices.json
+tinytuya.json
+snapshot.json
+tuya-raw.json

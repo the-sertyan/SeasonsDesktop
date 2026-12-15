@@ -13,6 +13,7 @@ from lyrics import LyricsService
 from fullplayer import FullPlayer
 from trackpop import TrackPopup
 from updater import Updater
+from tuya_light import LightSync
 from hotkeys import Hotkeys
 from widgets import PAL, tool
 from mascot import Mascot
@@ -158,6 +159,7 @@ class MainWindow(QMainWindow):
         self._max = False
         self.db = DB()
         self.player = Player(cfg)
+        self.light = LightSync(self)               # до страниц: вкладка «Свет» подписывается на его состояние
         self.mini = MiniPlayer(self.player, cfg)
         self.peaks = PeakService(self.db)
         self.mini.peaks_cb = self.peaks.request
@@ -515,6 +517,7 @@ class MainWindow(QMainWindow):
         self.remote.hub.publish("tractor_called", {})
 
     def shutdown(self):
+        self.light.stop()                     # ленту не трогаем: цвет остаётся как был
         self.remote.stop(wait=True)                      # сервер и WebSocket'ы закрываем первыми, порт освобождается
         self.save_geometry()
         self.saver.stop(fast=True)
