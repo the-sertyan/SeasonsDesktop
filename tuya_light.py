@@ -138,6 +138,7 @@ class LightSync(QObject):
 
         self.cc = {}
         self.off_sent = False
+        self.fails = {}                              # id устройства → подряд неудачных подключений
 
         self.dbt = QTimer(self)
         self.dbt.setSingleShot(True)
@@ -284,9 +285,12 @@ class LightSync(QObject):
         import tinytuya
 
         saved_version = float(cfg.get("ver") or 0)
+        # Известная версия — единственная быстрая проба; полный перебор только для нового устройства
+        # или после нескольких неудач подряд (вдруг лента обновила прошивку).
+        full = not saved_version or self.fails.get(cfg["id"], 0) >= 3
         versions = list(dict.fromkeys(
             ([saved_version] if saved_version else [])
-            + [3.5, 3.4, 3.3]
+            + ([3.5, 3.4, 3.3] if full else [])
         ))
 
         for version in versions:
@@ -300,7 +304,7 @@ class LightSync(QObject):
             device.set_socketPersistent(True)
 
             try:
-                device.set_socketTimeout(3)
+                device.set_socketTimeout(2)
             except Exception:
                 pass
 
@@ -317,6 +321,11 @@ class LightSync(QObject):
 
                 return device
 
+            try:
+                device.close()
+            except Exception:
+                pass
+
         return None
 
     def _save_versions(self, changed):
@@ -331,13 +340,15 @@ class LightSync(QObject):
 
     def _run(self):
         try:
-            import tinytuya  # noqa: F401
+            import tinytuya  # noqa: F401  (проверка наличия; сборка PyInstaller подхватывает модуль)
         except Exception:
             self._st("nolib")
             return
 
-        connected = {}
-        currents = {}
+        from concurrent.futures import ThreadPoolExecutor
+        pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="light")
+        # connected/currents/retry_at — по ключу id устройства: потоки разных устройств друг друга не задевают
+        st = {"connected": {}, "currents": {}, "retry_at": {}, "last": None}
 
         while True:
             try:
@@ -346,6 +357,7 @@ class LightSync(QObject):
                 cmd = None
 
             if cmd and cmd[0] == "quit":
+                pool.shutdown(wait=False)
                 return
 
             # Если накопились команды смены цвета, используем последнюю.
@@ -357,44 +369,20 @@ class LightSync(QObject):
                         break
 
                     if nxt[0] == "quit":
+                        pool.shutdown(wait=False)
                         return
 
                     if nxt[0] == "set":
                         cmd = nxt
 
-            # Индивидуальное выключение конкретного устройства.
-            if cmd and cmd[0] == "device_off":
-                all_devices = self.cfg.get("light_devices") or []
-
-                target = next(
-                    (
-                        item for item in all_devices
-                        if item.get("id") == cmd[1]
-                    ),
-                    None,
-                )
-
-                if (
-                    target
-                    and target.get("ip")
-                    and target.get("key")
-                ):
-                    try:
-                        device = (
-                            connected.get(cmd[1])
-                            or self._connect_one(target)
-                        )
-
-                        if device:
-                            self._send(device, {"20": False})
-                            connected[cmd[1]] = device
-                            currents[cmd[1]] = None
-
-                    except Exception:
-                        connected.pop(cmd[1], None)
-                        self._st("wait")
-
+            if cmd and cmd[0] == "device_off":           # выключение одного устройства (снята галочка)
+                self._device_off(st, cmd[1])
                 continue
+
+            if cmd and cmd[0] == "set":
+                st["last"] = cmd
+            elif cmd and cmd[0] == "off":
+                st["last"] = None
 
             if not self.cfg.get("light_on"):
                 continue
@@ -405,57 +393,90 @@ class LightSync(QObject):
                 self._st("nocfg")
                 continue
 
-            good = 0
+            def one(cfg, cmd=cmd):
+                return self._drive(st, cfg, cmd)
 
-            for cfg in devices:
-                device_id = cfg["id"]
-                device = connected.get(device_id)
-
-                try:
-                    if device is None:
-                        device = self._connect_one(cfg)
-
-                        if device is None:
-                            continue
-
-                        connected[device_id] = device
-                        currents[device_id] = None
-
-                    if cmd and cmd[0] == "set":
-                        currents[device_id] = self._fade(
-                            device,
-                            currents.get(device_id),
-                            cmd[1],
-                            cmd[2],
-                            cmd[3],
-                        )
-
-                    elif cmd and cmd[0] == "off":
-                        self._send(device, {"20": False})
-                        currents[device_id] = None
-
-                    elif cmd and cmd[0] == "blink":
-                        for hue in (0, 120, 240):
-                            self._send(device, {
-                                "20": True,
-                                "21": "colour",
-                                "24": hexcol(hue, 1000, 800),
-                            })
-                            time.sleep(0.35)
-
-                        currents[device_id] = None
-
-                    good += 1
-
-                except Exception:
-                    connected.pop(device_id, None)
-                    currents[device_id] = None
-
-            if good == len(devices):
-                self._st("ok")
+            if self.cfg.get("light_sync") == "sequence" or len(devices) == 1:
+                results = [one(cfg) for cfg in devices]  # по очереди: следующее устройство после предыдущего
             else:
-                self._st("wait")
-                time.sleep(1.5)
+                results = list(pool.map(one, devices))   # одновременно: каждое устройство в своём потоке
+
+            self._st("ok" if all(results) else "wait")
+
+    def _device_off(self, st, device_id):
+        target = next((d for d in (self.cfg.get("light_devices") or []) if d.get("id") == device_id), None)
+
+        if not (target and target.get("ip") and target.get("key")):
+            return
+
+        try:
+            device = st["connected"].get(device_id) or self._connect_one(target)
+
+            if device:
+                self._send(device, {"20": False})
+                st["connected"][device_id] = device
+                st["currents"][device_id] = None
+        except Exception:
+            st["connected"].pop(device_id, None)
+            self._st("wait")
+
+    def _drive(self, st, cfg, cmd):
+        """Одна команда для одного устройства. True — устройство в порядке."""
+        device_id = cfg["id"]
+        device = st["connected"].get(device_id)
+        run = cmd
+
+        try:
+            if device is None:
+                # недоступное устройство не должно тормозить остальные: пробуем не чаще раза в 20 секунд
+                # и не во время смены трека
+                known_bad = self.fails.get(device_id, 0) > 0
+
+                if time.time() < st["retry_at"].get(device_id, 0) or (known_bad and cmd and cmd[0] == "set"):
+                    return False
+
+                device = self._connect_one(cfg)
+
+                if device is None:
+                    self.fails[device_id] = self.fails.get(device_id, 0) + 1
+                    st["retry_at"][device_id] = time.time() + 20
+                    return False
+
+                self.fails[device_id] = 0
+                st["connected"][device_id] = device
+                st["currents"][device_id] = None
+
+                if not (cmd and cmd[0] in ("set", "off", "blink")):
+                    run = st["last"]                     # вернулось в сеть: сразу красим в текущий цвет
+
+            if run and run[0] == "set":
+                st["currents"][device_id] = self._fade(
+                    device, st["currents"].get(device_id), run[1], run[2], run[3])
+
+            elif run and run[0] == "off":
+                self._send(device, {"20": False})
+                st["currents"][device_id] = None
+
+            elif run and run[0] == "blink":
+                for hue in (0, 120, 240):
+                    self._send(device, {"20": True, "21": "colour", "24": hexcol(hue, 1000, 800)})
+                    time.sleep(0.35)
+
+                st["currents"][device_id] = None
+
+            return True
+
+        except Exception:
+            old = st["connected"].pop(device_id, None)
+
+            try:
+                old and old.close()
+            except Exception:
+                pass
+
+            st["currents"][device_id] = None
+            st["retry_at"][device_id] = time.time() + 5
+            return False
 
     def _send(self, device, dps, nowait=False):
         result = device.set_multiple_values(

@@ -70,7 +70,9 @@ class Page(QScrollArea):
         if l.n:
             l.addWidget(sep())
         l.n += 1
-        l.addWidget(make_row(title, desc, widget))
+        w = make_row(title, desc, widget)
+        self.__dict__.setdefault("_rows", []).append((w, title, desc, getattr(self, "_tab", -1)))   # для поиска в Modern UI
+        l.addWidget(w)
 
     def switch(self, l, title, desc, key, on=None):
         sw = Switch(self.cfg[key])
@@ -933,7 +935,7 @@ class SettingsPage(Page):
         self.v.addLayout(grid)
         self.v.addWidget(self.stack)
         v0 = self.v
-        for keys in self.LAYOUT:
+        for self._tab, keys in enumerate(self.LAYOUT):
             sec = QWidget()
             lay = QVBoxLayout(sec)
             lay.setContentsMargins(0, 0, 0, 0)
@@ -966,6 +968,8 @@ class SettingsPage(Page):
     def _card_main_0(self):
         win, cfg = self.win, self.cfg
         l = self.card("Оформление")
+        self.seg(l, "Интерфейс", "Classic — привычный вид, Modern — новое оформление (переключается сразу, музыка не прерывается)",
+                 "ui_mode", [("classic", "Classic"), ("modern", "Modern")], lambda v: win.apply_ui_mode(v))
         self.seg(l, "Тема", "«Сезонная» меняет цвета приложения вместе со временем года", "theme",
                  [(v, k) for k, v in THEMES.items()], lambda _: win.restyle())
 
@@ -1372,6 +1376,8 @@ class SettingsPage(Page):
                      lambda _: win.light.refresh())
         self.seg(l, "Режим яркости", "Постоянная или мягче вечером и ночью", "light_mode",
                  [("fixed", "Постоянная"), ("time", "По времени суток")], lambda _: win.light.refresh())
+        self.seg(l, "Несколько устройств", "Красить одновременно или по очереди (бегущая волна света)", "light_sync",
+                 [("parallel", "Одновременно"), ("sequence", "По очереди")])
         self.switch(l, "Приглушать на паузе", "На паузе яркость падает до 30%", "light_pause_dim", lambda _: win.light.refresh())
         self.stepper(l, "Выключать после паузы", "Через сколько минут паузы лента гаснет; 0 — не выключать", "light_off_min", 0, 60, 1,
                      lambda v: f"{v} мин" if v else "никогда")

@@ -22,8 +22,14 @@ def main():
     cfg = Config()
     icon = app_icon()
     app.setWindowIcon(icon)
+    splash = None
+    if cfg["ui_mode"] == "modern" and "--minimized" not in sys.argv:
+        from ui_modern.splash import ModernSplash
+        splash = ModernSplash(cfg, total=9)
+        splash.show()
+        splash.step("Загрузка настроек…")
     overlays = [Overlay(cfg, s) for s in app.screens()]
-    win = MainWindow(cfg)
+    win = MainWindow(cfg, progress=splash.step if splash else None)
     win.overlays = overlays
     win.setWindowIcon(icon)
     for o in overlays:
@@ -89,6 +95,9 @@ def main():
 
     if "--minimized" not in sys.argv:
         show()
+    if splash:
+        splash.step("Готово")
+        splash.finish()                                  # закрывается сразу, как только окно готово
     return app.exec()
 
 

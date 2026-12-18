@@ -24,6 +24,13 @@ def clean_env(env=None):
     return e
 
 
+def clean_notes(text):
+    """Убирает из описания релиза служебное: шаблон про SmartScreen (он был в старых релизах) и ссылку Full Changelog."""
+    skip = ("smartscreen", "`.sha256`", "скачайте `seasonsdesktop-setup", "full changelog")
+    lines = [l for l in (text or "").replace("\r", "").split("\n") if not any(k in l.lower() for k in skip)]
+    return "\n".join(lines).strip()
+
+
 def fetch_latest(repo, timeout=8):
     """Последний релиз → {version, notes, url, name, size, sha256} или None, если подходящего файла нет."""
     with urllib.request.urlopen(urllib.request.Request(API.format(repo), headers=UA), timeout=timeout) as r:
@@ -39,7 +46,7 @@ def fetch_latest(repo, timeout=8):
             with urllib.request.urlopen(urllib.request.Request(side["browser_download_url"], headers=UA), timeout=timeout) as r:
                 m = re.search(r"[0-9a-fA-F]{64}", r.read(500).decode("ascii", "ignore"))
                 sha = m.group(0) if m else ""
-    return {"version": (rel.get("tag_name") or "").lstrip("vV"), "notes": rel.get("body") or "",
+    return {"version": (rel.get("tag_name") or "").lstrip("vV"), "notes": clean_notes(rel.get("body")),
             "url": exe["browser_download_url"], "name": exe["name"], "size": exe.get("size", 0), "sha256": sha.lower()}
 
 
@@ -47,7 +54,7 @@ def fetch_notes(repo, version, timeout=8):
     """Описание релиза vX.Y.Z из GitHub (тот же текст, что на странице Releases)."""
     url = f"https://api.github.com/repos/{repo}/releases/tags/v{version}"
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
-        return (json.load(r).get("body") or "").strip()
+        return clean_notes(json.load(r).get("body"))
 
 
 def download(info, repo, progress=lambda p: None, cancelled=lambda: False):

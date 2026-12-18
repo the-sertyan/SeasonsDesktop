@@ -40,7 +40,7 @@ jobs:
 
       - name: Сборка exe
         run: >-
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name SeasonsDesktop --icon icon.ico --add-data "remote/static;remote/static" --collect-submodules uvicorn --collect-submodules websockets --collect-submodules anyio --collect-submodules h11 --collect-submodules fastapi --collect-submodules starlette --collect-submodules mutagen --collect-submodules astral --collect-all soundfile --hidden-import uvicorn.logging --hidden-import uvicorn.loops --hidden-import uvicorn.loops.auto --hidden-import uvicorn.loops.asyncio --hidden-import uvicorn.protocols --hidden-import uvicorn.protocols.http --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.http.h11_impl --hidden-import uvicorn.protocols.websockets --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.protocols.websockets.websockets_impl --hidden-import uvicorn.lifespan --hidden-import uvicorn.lifespan.on --hidden-import uvicorn.lifespan.off --hidden-import pypresence --hidden-import pynvml --hidden-import win32com.client --hidden-import pythoncom --hidden-import tinytuya main.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name SeasonsDesktop --icon icon.ico --add-data "remote/static;remote/static" --collect-submodules uvicorn --collect-submodules websockets --collect-submodules anyio --collect-submodules h11 --collect-submodules fastapi --collect-submodules starlette --collect-submodules mutagen --collect-submodules astral --collect-all soundfile --hidden-import uvicorn.logging --hidden-import uvicorn.loops --hidden-import uvicorn.loops.auto --hidden-import uvicorn.loops.asyncio --hidden-import uvicorn.protocols --hidden-import uvicorn.protocols.http --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.http.h11_impl --hidden-import uvicorn.protocols.websockets --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.protocols.websockets.websockets_impl --hidden-import uvicorn.lifespan --hidden-import uvicorn.lifespan.on --hidden-import uvicorn.lifespan.off --hidden-import pypresence --hidden-import pynvml --hidden-import win32com.client --collect-submodules ui_modern --hidden-import pythoncom --hidden-import tinytuya main.py
 
       - name: Самопроверка пульта внутри exe
         shell: pwsh
@@ -60,16 +60,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python make_checksum.py "installer_out\SeasonsDesktop-Setup-$env:APP_VERSION.exe"
 
+      # Описание берётся из release_notes/<тег>.md (например, release_notes/v1.2.3.md); если файла нет,
+      # GitHub сам соберёт список изменений из коммитов. Текст попадает в окно «Что нового» в приложении.
+      - name: Описание релиза
+        id: notes
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $f = "release_notes/$env:GITHUB_REF_NAME.md"
+          if (Test-Path $f) {
+            Copy-Item $f notes.md
+            "generate=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            Set-Content notes.md ""
+            "generate=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
       - name: Опубликовать релиз
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           name: Seasons Desktop ${{ github.ref_name }}
           prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: true
-          body: |
-            Скачайте `SeasonsDesktop-Setup-*.exe` и запустите. Если Windows покажет SmartScreen, нажмите «Подробнее» → «Выполнить в любом случае».
-            Файл `.sha256` нужен для автоматической проверки обновлений.
+          body_path: notes.md
+          generate_release_notes: ${{ steps.notes.outputs.generate == 'true' }}
           files: |
             installer_out/*.exe
             installer_out/*.sha256

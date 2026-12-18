@@ -147,8 +147,10 @@ class MainWindow(QMainWindow):
     toast = Signal(str, str)
     NAV = ["🏠   Главная", "🌍   Сезоны", "🎵   Музыка", "🎮   Игры", "⚙   Настройки"]
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, progress=None):
         super().__init__()
+        self._p = progress or (lambda text: None)           # шаги инициализации для заставки Modern UI
+        self.modern, self.mfull, self.ui_mode = None, None, "classic"
         self.cfg, self.quitting, self.overlays, self._anim = cfg, False, [], None
         self.dstatus, self.paused_by_game = "off", False
         self.setWindowTitle("Seasons Desktop")
@@ -157,7 +159,9 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self._max = False
+        self._p("Загрузка базы данных…")
         self.db = DB()
+        self._p("Запуск музыкального плеера…")
         self.player = Player(cfg)
         self.light = LightSync(self)               # до страниц: вкладка «Свет» подписывается на его состояние
         self.mini = MiniPlayer(self.player, cfg)
@@ -165,10 +169,13 @@ class MainWindow(QMainWindow):
         self.mini.peaks_cb = self.peaks.request
         self.peaks.ready.connect(self.mini.set_peaks)
         self.mini.moved.connect(self.save_geometry)
+        self._p("Погода и финансы…")
         self.weather = WeatherService(cfg)
         self.finance = FinanceService(cfg, self.db)
+        self._p("Steam и игровая библиотека…")
         self.lib = GameLib(cfg)
         self.watcher = GameWatcher(cfg, self.lib)
+        self._p("Discord и интеграции…")
         self.discord = DiscordRPC(cfg)
         self.discord.status.connect(self._dstatus)
         self.activity = ActivityTracker(self)
@@ -189,6 +196,7 @@ class MainWindow(QMainWindow):
         self._pt.setSingleShot(True)
         self._pt.timeout.connect(self.do_presence)
 
+        self._p("Построение интерфейса…")
         root = QWidget()
         root.setObjectName("root")
         outer = QVBoxLayout(root)
@@ -227,7 +235,10 @@ class MainWindow(QMainWindow):
         outer.addLayout(top, 1)
         self.bar = PlayerBar(self.player, cfg, self.mini.toggle)
         outer.addWidget(self.bar)
-        self.setCentralWidget(root)
+        self.classic_root = root
+        self.ui_stack = QStackedWidget()               # Classic и Modern живут рядом; сервисы у них общие
+        self.ui_stack.addWidget(root)
+        self.setCentralWidget(self.ui_stack)
         self.lyrics = LyricsService(cfg)
         self.player.weather = lambda: self.weather.data
         self.player.attach_analysis(self.db)
@@ -266,6 +277,9 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(600, self.lib.load)
         QTimer.singleShot(1500, self.presence)
         QTimer.singleShot(1000, self.remote.autostart)   # стартует, только если включён в настройках
+        self._p("Библиотека музыки…")
+        if cfg["ui_mode"] == "modern":
+            self.apply_ui_mode("modern")
 
     # ---------- музыка ----------
     def open_folder(self, d):
@@ -291,8 +305,33 @@ class MainWindow(QMainWindow):
                 pl.prepare(idx)
 
     def focus_search(self):
+        if self.ui_mode == "modern":
+            return self.modern.focus_search()
         self.nav.setCurrentRow(2)
         self.music.search.setFocus()
+
+    # ---------- переключение интерфейса: Classic <-> Modern ----------
+    def apply_ui_mode(self, mode):
+        """Переключает оформление без перезапуска сервисов: плеер, Discord, Steam, погода и виджеты остаются теми же."""
+        mode = "modern" if mode == "modern" else "classic"
+        self.cfg["ui_mode"] = mode
+        self.cfg.save()
+        if mode == self.ui_mode and (mode == "classic" or self.modern):
+            return
+        if mode == "modern":
+            if self.modern is None:
+                from ui_modern.shell import ModernShell
+                self.modern = ModernShell(self)
+                self.ui_stack.addWidget(self.modern)
+            self.ui_stack.setCurrentWidget(self.modern)
+            self.modern.attach()
+        else:
+            if self.modern:
+                self.modern.detach()
+            self.ui_stack.setCurrentWidget(self.classic_root)
+        self.ui_mode = mode
+        if self.settings and hasattr(self.settings, "sync"):
+            self.settings.sync()
 
     def bump_volume(self, d):
         self.bar.vol.setValue(max(0, min(100, self.cfg["volume"] + d)))
@@ -435,17 +474,22 @@ class MainWindow(QMainWindow):
         self.home.refresh()
         for w in self.findChildren(QWidget):
             w.update()
+        if self.modern:
+            self.modern.restyle()
 
     def sync(self):
         for p in (self.home, self.seasons, self.settings):
             p.sync()
+        if self.modern:
+            self.modern.sync()
 
     # ---------- вертикальный экран ----------
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        if hasattr(self, "full") and self.full.isVisible():
-            self.full.setGeometry(self.rect())
-            self.full.set_portrait(self.width() < 960 or self.height() > self.width() * 1.15)
+        for f in (getattr(self, "full", None), self.mfull if hasattr(self, "mfull") else None):
+            if f is not None and f.isVisible():
+                f.setGeometry(self.rect())
+                f.set_portrait(self.width() < 960 or self.height() > self.width() * 1.15)
         if hasattr(self, "bar"):
             self.set_portrait(self.width() < 960 or self.height() > self.width() * 1.15)
 
@@ -544,7 +588,10 @@ class MainWindow(QMainWindow):
             p = u.toLocalFile()
             if os.path.isdir(p) or os.path.isfile(p):
                 self.open_folder(p if os.path.isdir(p) else os.path.dirname(p))
-                self.nav.setCurrentRow(2)
+                if self.ui_mode == "modern":
+                    self.modern.show_page("music")
+                else:
+                    self.nav.setCurrentRow(2)
                 break
 
     def closeEvent(self, e):
